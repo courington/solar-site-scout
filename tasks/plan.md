@@ -80,7 +80,7 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 - [ ] `make test` and `make lint` pass locally and in CI
 
 ### Phase 3: Data slices
-- [ ] Task 5: Extract Colorado's cells and build `regions.json`
+- [x] Task 5: Extract Colorado's cells and build `regions.json`
 - [ ] Task 6: Store skeleton, fixture store and the `resolve_area` tool
 - [ ] Task 7: Terrain slice: DEM extraction and `filter_terrain`
 
