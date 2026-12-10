@@ -1,0 +1,20 @@
+[project]
+name = "sitescout"
+version = "0.0.0"
+description = "Screens Colorado land for utility-scale solar with a Pydantic AI agent over Major TOM data."
+requires-python = ">=3.12,<3.13"
+# Runtime dependencies arrive in Task 2 (see tasks/todo.md).
+dependencies = []
+
+[dependency-groups]
+# One-time extraction and the Task 1 probe. None of these ship to the runtime image.
+extract = [
+    "duckdb>=1.4",
+    "huggingface-hub>=1.0",
+    "numpy>=2.2",
+    "pyarrow>=21",
+    "rasterio>=1.4",
+]
+
+[tool.uv]
+default-groups = ["extract"]

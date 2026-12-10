@@ -13,13 +13,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Write `api/scripts/probe_major_tom.py`. It lists Colorado's cells from the VIIRS `INDEX.parquet`, then for one Colorado cell reads the DEM patch, the S2L2A patch's B04, B08 and `cloud_mask`, the 2024 VIIRS patch and that cell's SigLIP rows. Each read uses column projection and range reads only. The probe prints what it finds, saves one recorded patch per dataset to `api/tests/fixtures/recorded/` (git-ignored for now), and the answers to Open Questions 1–6 are written into `SPEC.md` with their sources. Only a minimal `api/pyproject.toml` with the `extract` dependency group is created here; the full scaffold is Task 2.
 
 **Acceptance criteria:**
-- [ ] Open Questions 1–6 each have an answer in `SPEC.md`, citing the file, column or row it came from
-- [ ] Bytes downloaded per dataset are recorded, with an estimate for all of Colorado (decides Decision 3)
-- [ ] The normalized `cell_id` form is confirmed, and the `CellId` pattern in the spec is corrected if needed
+- [x] Open Questions 1–6 each have an answer in `SPEC.md`, citing the file, column or row it came from
+- [x] Bytes downloaded per dataset are recorded, with an estimate for all of Colorado (decides Decision 3)
+- [x] The normalized `cell_id` form is confirmed, and the `CellId` pattern in the spec is corrected if needed
 
 **Verification:**
-- [ ] Probe runs: `cd api && uv run python -m scripts.probe_major_tom`
-- [ ] Manual check: the recorded DEM patch opens in rasterio and its elevations look right for the cell's location
+- [x] Probe runs: `cd api && uv run python -m scripts.probe_major_tom`
+- [x] Manual check: the recorded DEM patch opens in rasterio and its elevations look right for the cell's location
 
 **Dependencies:** None
 
@@ -33,7 +33,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Medium
 
 ## Checkpoint 1: Probe review (stop for the owner)
-- [ ] Open Questions 1–6 answered with sources
+- [x] Open Questions 1–6 answered with sources (Open Question 3 stays open: the cards don't settle it)
 - [ ] Plan confirmed or revised: id join, row lookup and sizes all workable
 - [ ] Decision 3 kept, or the vegetation fallback taken (Task 10 then shrinks to the `not_evaluated` wording)
 - [ ] Owner decides whether the recorded fixtures may be committed (Open Question 3)

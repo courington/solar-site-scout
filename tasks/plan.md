@@ -64,10 +64,10 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 ## Task List
 
 ### Phase 1: Risk probe
-- [ ] Task 1: Probe the four Major TOM datasets and answer Open Questions 1–6
+- [x] Task 1: Probe the four Major TOM datasets and answer Open Questions 1–6
 
 ### Checkpoint 1: Probe review (stop)
-- [ ] Open Questions 1–6 answered in `SPEC.md` with sources
+- [x] Open Questions 1–6 answered in `SPEC.md` with sources
 - [ ] Go/revise decision on the plan; Decision 3 (vegetation) confirmed or the fallback taken
 - [ ] Decide whether recorded fixtures can be committed (Open Question 3)
 

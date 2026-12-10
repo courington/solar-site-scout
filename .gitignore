@@ -1,6 +1,10 @@
 # The local store is a release artifact, built by `make extract` (see SPEC.md)
 data/
 
+# Patches recorded by the Task 1 probe: derived from Major TOM, kept out of git
+# until SPEC.md Open Question 3 (licenses) is settled
+api/tests/fixtures/recorded/
+
 # Python
 __pycache__/
 *.py[cod]
