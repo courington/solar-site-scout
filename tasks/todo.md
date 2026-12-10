@@ -36,7 +36,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 - [x] Open Questions 1–6 answered with sources (Open Question 3 stays open: the cards don't settle it)
 - [x] Plan confirmed: id join, row lookup and sizes all workable; four spec changes accepted (2026-12-09)
 - [x] Decision 3 kept (11 GB, resumable); no vegetation fallback
-- [ ] Open Question 3: recorded fixtures stay git-ignored; owner to decide when to ask the Major TOM maintainers (by Checkpoint 4 at the latest)
+- [ ] Open Question 3: recorded fixtures stay git-ignored; owner is asking the Major TOM maintainers on 2026-12-10; answer needed by Checkpoint 4
 
 ---
 
@@ -47,13 +47,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Set up the backend package and the commands in the spec: `make install`, `make test-backend`, `make test`, `make lint`. Configure uv groups (runtime, `dev`, `extract`), ruff and pytest. Add the offline CI workflow, which runs lint and tests on every push without a provider key. Add `.env.example` with the variable names from the spec, and no values.
 
 **Acceptance criteria:**
-- [ ] `make install && make test` works from a fresh clone
-- [ ] CI runs on push and passes
-- [ ] `.env.example` lists every backend variable in the spec, all empty
+- [x] `make install && make test` works from a fresh clone
+- [ ] CI runs on push and passes (simulated locally from a fresh clone; the branch isn't pushed yet)
+- [x] `.env.example` lists every backend variable in the spec, all empty
 
 **Verification:**
-- [ ] Tests pass: `make test`
-- [ ] Lint passes: `make lint`
+- [x] Tests pass: `make test`
+- [x] Lint passes: `make lint`
 - [ ] Manual check: the CI run on the pushed branch is green
 
 **Dependencies:** Checkpoint 1

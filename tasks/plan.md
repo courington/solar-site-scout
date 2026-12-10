@@ -69,10 +69,10 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 ### Checkpoint 1: Probe review (stop)
 - [x] Open Questions 1–6 answered in `SPEC.md` with sources
 - [x] Plan kept; four spec changes accepted; Decision 3 confirmed (2026-12-09)
-- [ ] Open Question 3: fixtures stay git-ignored; when to ask the maintainers is still open (by Checkpoint 4)
+- [ ] Open Question 3: fixtures stay git-ignored; owner is asking the Major TOM maintainers on 2026-12-10; answer needed by Checkpoint 4
 
 ### Phase 2: Foundation
-- [ ] Task 2: Repository scaffold, Makefile and offline CI
+- [x] Task 2: Repository scaffold, Makefile and offline CI
 - [ ] Task 3: Core Pydantic models and thresholds module
 - [ ] Task 4: Pure geo and terrain math with synthetic tests
 

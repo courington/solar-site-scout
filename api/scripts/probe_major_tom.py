@@ -139,7 +139,9 @@ def colorado_cells(con: duckdb.DuckDBPyConnection, report: Report) -> None:
                (bbox.ymin + bbox.ymax) / 2 as lat, (bbox.xmin + bbox.xmax) / 2 as lon
         from viirs where "admin:state" = 'Colorado'
     """)
-    one = lambda sql: con.sql(sql).fetchall()[0]
+
+    def one(sql: str) -> tuple[Any, ...]:
+        return con.sql(sql).fetchall()[0]
 
     n_rows, n_cells = one("select count(*), count(distinct cell_id) from co")
     in_dem, in_s2 = one("""
@@ -152,7 +154,9 @@ def colorado_cells(con: duckdb.DuckDBPyConnection, report: Report) -> None:
         select max(greatest(abs(co.lat - dem.centre_lat), abs(co.lon - dem.centre_lon)))
         from co join dem on co.cell_id = dem.grid_cell
     """)[0]
-    bbox_degenerate = one("select bool_and(bbox.xmin = bbox.xmax and bbox.ymin = bbox.ymax) from viirs where \"admin:state\" = 'Colorado'")[0]
+    bbox_degenerate = one(
+        "select bool_and(bbox.xmin = bbox.xmax and bbox.ymin = bbox.ymax) from viirs where \"admin:state\" = 'Colorado'"
+    )[0]
     report.add(
         "OQ1 cell ids",
         viirs_colorado_rows=n_rows,
@@ -183,10 +187,12 @@ def colorado_cells(con: duckdb.DuckDBPyConnection, report: Report) -> None:
     )
 
     dem_bbox = one(f"""
-        select count(*) from dem where centre_lat between {CO_BBOX['min_lat']} and {CO_BBOX['max_lat']}
-        and centre_lon between {CO_BBOX['min_lon']} and {CO_BBOX['max_lon']}
+        select count(*) from dem where centre_lat between {CO_BBOX["min_lat"]} and {CO_BBOX["max_lat"]}
+        and centre_lon between {CO_BBOX["min_lon"]} and {CO_BBOX["max_lon"]}
     """)[0]
-    s2_multi = one("select count(*) from (select grid_cell from s2 where grid_cell in (select cell_id from co) group by 1 having count(*) > 1)")[0]
+    s2_multi = one(
+        "select count(*) from (select grid_cell from s2 where grid_cell in (select cell_id from co) group by 1 having count(*) > 1)"
+    )[0]
     report.add(
         "OQ2 locating rows",
         dem_cells_in_colorado_bbox=dem_bbox,
@@ -211,8 +217,14 @@ def probe_dem(con: duckdb.DuckDBPyConnection, cell: str, report: Report) -> None
     assert rec["grid_cell"] == cell, rec["grid_cell"]
     info, arr = describe_tiff(rec["DEM"])
     (OUT_DIR / f"dem_{cell}.tif").write_bytes(rec["DEM"])
-    report.add("OQ4 DEM patch", cell=cell, metadata_crs=crs, opens_in_rasterio=True, **info,
-               elevation_m=stats(arr, info["nodata"] if info["nodata"] is not None else -32767))
+    report.add(
+        "OQ4 DEM patch",
+        cell=cell,
+        metadata_crs=crs,
+        opens_in_rasterio=True,
+        **info,
+        elevation_m=stats(arr, info["nodata"] if info["nodata"] is not None else -32767),
+    )
 
 
 def probe_s2(con: duckdb.DuckDBPyConnection, cell: str, report: Report) -> int:
@@ -230,7 +242,10 @@ def probe_s2(con: duckdb.DuckDBPyConnection, cell: str, report: Report) -> int:
 
     baseline_num = processing_baseline(rec["product_id"])
     offset = dn_offset(baseline_num)
-    refl = lambda dn: (dn.astype("float64") - offset) / 10000.0
+
+    def refl(dn: np.ndarray) -> np.ndarray:
+        return (dn.astype("float64") - offset) / 10000.0
+
     clear = (cm == 0) & (b04 > 0)
     red, nir = refl(b04), refl(b08)
     ndvi = np.where(clear & ((nir + red) > 0), (nir - red) / np.maximum(nir + red, 1e-9), np.nan)
@@ -243,7 +258,7 @@ def probe_s2(con: duckdb.DuckDBPyConnection, cell: str, report: Report) -> int:
         processing_baseline=baseline_num,
         dn_offset_applied=offset,
         B04=b04_info | {"dn": stats(b04)},
-        cloud_mask_values={int(v): int(n) for v, n in zip(*np.unique(cm, return_counts=True))},
+        cloud_mask_values={int(v): int(n) for v, n in zip(*np.unique(cm, return_counts=True), strict=True)},
         cloud_mask_crs=cm_info["crs"],
         clear_fraction=round(float(clear.mean()), 4),
         ndvi_clear=stats(ndvi[~np.isnan(ndvi)]),
@@ -268,12 +283,16 @@ def dn_offset(baseline: int | None) -> int:
 
 def s2_baselines(con: duckdb.DuckDBPyConnection, report: Report, per_baseline: int = 3) -> None:
     """Check the DN offset per processing baseline on real Colorado patches, plus imagery months."""
-    baselines = dict(con.sql(r"""
+    baselines = dict(
+        con.sql(r"""
         select regexp_extract(product_id, '_N(\d{4})_', 1), count(*) from s2
-        where grid_cell in (select cell_id from co) group by 1 order by 1""").fetchall())
-    months = dict(con.sql("""
+        where grid_cell in (select cell_id from co) group by 1 order by 1""").fetchall()
+    )
+    months = dict(
+        con.sql("""
         select substr("timestamp", 5, 2) as mon, count(*) from s2
-        where grid_cell in (select cell_id from co) group by 1 order by 1""").fetchall())
+        where grid_cell in (select cell_id from co) group by 1 order by 1""").fetchall()
+    )
     rows = con.sql(rf"""
         select b, grid_cell, parquet_url, parquet_row from (
           select regexp_extract(product_id, '_N(\d{{4}})_', 1) b, grid_cell, parquet_url, parquet_row,
@@ -286,7 +305,9 @@ def s2_baselines(con: duckdb.DuckDBPyConnection, report: Report, per_baseline: i
         _, r = describe_tiff(rec["B04"])
         v = r[r > 0]
         samples.setdefault(f"N{b}", []).append(
-            "empty patch (all zero)" if v.size == 0 else {"cell": cell, "dark_p0.1": int(np.percentile(v, 0.1)), "p50": int(np.median(v))}
+            "empty patch (all zero)"
+            if v.size == 0
+            else {"cell": cell, "dark_p0.1": int(np.percentile(v, 0.1)), "p50": int(np.median(v))}
         )
     winter = sum(n for m, n in months.items() if m in ("12", "01", "02"))
     any_nodata, empty, cloudy, total = con.sql("""
@@ -308,7 +329,9 @@ def s2_baselines(con: duckdb.DuckDBPyConnection, report: Report, per_baseline: i
 
 
 def probe_viirs(con: duckdb.DuckDBPyConnection, cell: str, report: Report) -> None:
-    rows = con.sql(f"""select name, "offset", "size", shard, year from co where cell_id = '{cell}' order by year desc""").fetchall()
+    rows = con.sql(
+        f"""select name, "offset", "size", shard, year from co where cell_id = '{cell}' order by year desc"""
+    ).fetchall()
     name, offset, size, shard, year = rows[0]
     with fs.open(hf_path(VIIRS, shard), "rb", block_size=1 << 16) as f:
         f.seek(offset)
@@ -318,8 +341,16 @@ def probe_viirs(con: duckdb.DuckDBPyConnection, cell: str, report: Report) -> No
         raise ValueError(f"{name}: bytes at offset are not a TIFF ({data[:8]!r})")
     info, arr = describe_tiff(data)
     (OUT_DIR / f"viirs_{cell}_{year}.tif").write_bytes(data)
-    report.add("OQ4 VIIRS patch", cell=cell, file=name, year=year, years_available=[r[4] for r in rows],
-               bytes=size, **info, radiance=stats(arr, info["nodata"]))
+    report.add(
+        "OQ4 VIIRS patch",
+        cell=cell,
+        file=name,
+        year=year,
+        years_available=[r[4] for r in rows],
+        bytes=size,
+        **info,
+        radiance=stats(arr, info["nodata"]),
+    )
 
 
 def probe_siglip(con: duckdb.DuckDBPyConnection, cell: str, s2_shard_num: int, report: Report) -> None:
@@ -341,7 +372,8 @@ def probe_siglip(con: duckdb.DuckDBPyConnection, cell: str, s2_shard_num: int, r
         co_rows = meta.filter(is_co)
         per_cell = Counter(co_rows["grid_cell"].to_pylist())
         dates_per_cell = Counter(
-            len(set(ts)) for ts in co_rows.group_by("grid_cell").aggregate([("timestamp", "list")])["timestamp_list"].to_pylist()
+            len(set(ts))
+            for ts in co_rows.group_by("grid_cell").aggregate([("timestamp", "list")])["timestamp_list"].to_pylist()
         )
 
         t0 = time.monotonic()
@@ -376,7 +408,9 @@ def colorado_sizes(con: duckdb.DuckDBPyConnection, report: Report) -> None:
     """Exact bytes the extraction would read for Colorado, from Parquet footers (Decision 3)."""
     totals: dict[str, int] = {}
     for name, repo, cols in (("dem", DEM, ["DEM"]), ("s2", S2, ["B04", "B08", "cloud_mask"])):
-        rows = con.sql(f"select parquet_url, parquet_row from {name} where grid_cell in (select cell_id from co)").fetchall()
+        rows = con.sql(
+            f"select parquet_url, parquet_row from {name} where grid_cell in (select cell_id from co)"
+        ).fetchall()
         by_shard: dict[str, list[int]] = {}
         for url, row in rows:
             by_shard.setdefault(shard_from_url(url), []).append(row)
@@ -389,7 +423,9 @@ def colorado_sizes(con: duckdb.DuckDBPyConnection, report: Report) -> None:
                 rg = md.row_group(r)
                 total += sum(rg.column(names.index(c)).total_compressed_size for c in cols)
         totals[name] = total
-    viirs_latest = con.sql("""select sum("size") from (select "size", row_number() over (partition by cell_id order by year desc) k from co) where k = 1""").fetchall()[0][0]
+    viirs_latest = con.sql(
+        """select sum("size") from (select "size", row_number() over (partition by cell_id order by year desc) k from co) where k = 1"""
+    ).fetchall()[0][0]
     siglip = 0
     for p in ("embeddings/part_03001-03100.parquet", "embeddings/part_03101-03200.parquet"):
         with fs.open(hf_path(SIGLIP, p), "rb", block_size=1 << 20) as f:
@@ -411,8 +447,12 @@ def licenses(report: Report) -> None:
         with fs.open(hf_path(repo, "README.md"), "r") as f:
             text = f.read()
         lic = re.search(r"^license:\s*(\S+)", text, re.MULTILINE)
-        lines = [ln.strip() for ln in text.splitlines()
-                 if re.search(r"licen[cs]e|attribution|copyright|©|rights reserved|cite", ln, re.IGNORECASE) and len(ln) < 400]
+        lines = [
+            ln.strip()
+            for ln in text.splitlines()
+            if re.search(r"licen[cs]e|attribution|copyright|©|rights reserved|cite", ln, re.IGNORECASE)
+            and len(ln) < 400
+        ]
         found[repo] = {"license_tag": lic.group(1) if lic else None, "mentions": lines[:8]}
     report.add("OQ3 licenses (as stated on the cards)", **found)
 
@@ -439,8 +479,13 @@ def main() -> None:
         colorado_sizes(con, report)
     licenses(report)
 
-    report.add("Run", revisions=REVISIONS, probe_cell=cell, seconds=round(time.monotonic() - t0, 1),
-               MB_read=({k: round(v / 1e6, 1) for k, v in report.bytes_read.items()}))
+    report.add(
+        "Run",
+        revisions=REVISIONS,
+        probe_cell=cell,
+        seconds=round(time.monotonic() - t0, 1),
+        MB_read=({k: round(v / 1e6, 1) for k, v in report.bytes_read.items()}),
+    )
     out = OUT_DIR / "probe_report.json"
     out.write_text(json.dumps(report.sections, indent=2, default=str))
     print(f"\nWrote {out}")

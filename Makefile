@@ -1,0 +1,27 @@
+# sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
+.DEFAULT_GOAL := help
+.PHONY: help install test test-backend lint format probe
+
+UV := cd api && uv
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
+
+install: ## Install backend dependencies, including the extract group
+	$(UV) sync --all-groups
+
+test: test-backend ## Run every offline test suite
+
+test-backend: ## Backend tests (pytest)
+	$(UV) run pytest
+
+lint: ## Lint and check formatting
+	$(UV) run ruff check .
+	$(UV) run ruff format --check .
+
+format: ## Apply formatting and safe lint fixes
+	$(UV) run ruff format .
+	$(UV) run ruff check --fix .
+
+probe: ## Task 1 probe of the Major TOM datasets (network; reads ~1.4 GB)
+	$(UV) run python -m scripts.probe_major_tom
