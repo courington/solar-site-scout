@@ -68,9 +68,18 @@ LIT_BLOCK_KM = 1.0
 
 # ---------------------------------------------------------------- vegetation
 
-# Source: SPEC.md Definitions, NDVI statistics ("0.5 to start"). To be calibrated in Task 10 on known
-# forest, irrigated-field and rangeland cells.
-DENSE_VEG_NDVI = 0.5
+# Source: calibrated in Task 10 against USGS NLCD 2021 land cover; owner approved 2026-12-10.
+#   Evidence (extract/veg_calibration.py, data/work/veg_calibration.json): 36 cells sampled by elevation
+#   band (seed 20261210) with June-September imagery under 5% cloud; Sentinel-2 NDVI averaged to 30 m blocks
+#   whose 3 x 3 NLCD neighborhood is one class. Best balanced accuracy, forest (41-43) dense against shrub and
+#   grassland (52, 71) not: 0.38 (0.861); 0.4 scores 0.860.
+#   At 0.4: 84% of forest blocks and 12% of rangeland blocks are dense (0.5: 70% and 5%). Every threshold
+#   from 0.38 to 0.5 puts all 10 mostly forested sample cells over the 0.2 "unforested" limit and all 8
+#   open ones at or under it; 0.35 lets 2 open cells over. Above 2,700 m with June-August imagery, 0.4
+#   reads 17 of 112 cells as unforested (0.5: 31).
+#   Limits: pinyon-juniper woodland is NLCD forest but reads like rangeland (forest median NDVI 0.22 below
+#   1,800 m), and snow hides vegetation (see SNOW_RISK_MIN_ELEVATION_M).
+DENSE_VEG_NDVI = 0.4
 # Source: SPEC.md Definitions, "Unforested" (dense_veg_fraction <= 0.2; worded as "little dense vegetation").
 UNFORESTED_MAX_DENSE_FRACTION = 0.2
 # Source: SPEC.md Definitions, NDVI statistics (a cell under this clear fraction has null vegetation).
@@ -79,6 +88,12 @@ MIN_CLEAR_FRACTION = 0.5
 S2_EMPTY_NODATA = 0.99
 # Source: SPEC.md Definitions, imagery_season (meteorological winter: December-February).
 WINTER_MONTHS = (12, 1, 2)
+# Source: Task 10 calibration, owner approved 2026-12-10. Above 2,700 m, 0.4 reads 118 of 134 cells with
+# March-May imagery as unforested (June-August: 17 of 112), and 18 of 53 with November imagery: snow.
+# snow_risk marks winter imagery anywhere and November-May imagery at or above this elevation.
+SNOW_RISK_MIN_ELEVATION_M = 2700.0
+# Source: as SNOW_RISK_MIN_ELEVATION_M (the months that carry snow risk at elevation).
+SNOW_SEASON_MONTHS = (11, 12, 1, 2, 3, 4, 5)
 
 # ---------------------------------------------------------------- agent and answers
 

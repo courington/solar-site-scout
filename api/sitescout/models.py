@@ -130,6 +130,7 @@ class VegetationEvidence(BaseModel):
     clear_fraction: float
     imagery_date: str  # ISO date of the Sentinel-2 acquisition
     imagery_season: Season  # 24% of Colorado's images are winter (Task 1)
+    snow_risk: bool  # winter imagery, or November-May imagery at or above 2,700 m (Task 10)
 
 
 class SimilarityEvidence(BaseModel):

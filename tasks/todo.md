@@ -244,12 +244,14 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Extraction step 4. Choose each cell's product from metadata (lowest `nodata`, then lowest `cloud_cover`); empty products give null vegetation without a read. Read B04, B08 and `cloud_mask`, convert DN with the per-baseline offset rule from Task 1, compute NDVI over clear pixels, and write the statistics with `imagery_date`, `imagery_season` and `clear_fraction`. About 11 GB: resumable, run on Modal or locally overnight. Calibrate `DENSE_VEG_NDVI` on known forest, irrigated-field and rangeland cells. Add `filter_vegetation`, which drops null-NDVI cells into `dropped_no_data` and reports `winter_imagery_cells` in `stats`.
 
 **Acceptance criteria:**
-- [ ] The offset rule is unit-tested per baseline, and NDVI stays in −1..1 on every cell; cells under 0.5 `clear_fraction` or with empty products have null vegetation
-- [ ] `DENSE_VEG_NDVI` is calibrated and recorded with evidence in `thresholds.py`
-- [ ] `imagery_season` is set on every cell, and winter cells are listed for Manual check 1
+- [x] The offset rule is unit-tested per baseline, and NDVI stays in −1..1 on every cell; cells under 0.5 `clear_fraction` or with empty products have null vegetation
+- [x] `DENSE_VEG_NDVI` is calibrated and recorded with evidence in `thresholds.py`
+- [x] `imagery_season` is set on every cell, and winter cells are listed for Manual check 1
+  - 649 winter cells are listed in `data/work/vegetation.source.json`. Proposed for Manual check 1: `452U_885L` (Weld, plains, 2018-12-18) and `424U_940L` (Hinsdale, 3,487 m, 2020-02-26), plus `434U_933L` (Delta, 3,088 m, 2021-04-01) for mountain spring snow risk.
+- [x] Owner approved `DENSE_VEG_NDVI` = 0.4 and the `snow_risk` flag (2026-12-10)
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_extract_s2.py tests/test_tools.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_extract_s2.py tests/test_tools.py`
 
 **Dependencies:** Task 9
 

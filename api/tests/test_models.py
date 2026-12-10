@@ -153,6 +153,7 @@ def evidence(**vegetation: Any) -> CellEvidence:
                 "clear_fraction": 1.0,
                 "imagery_date": "2019-06-03",
                 "imagery_season": "summer",
+                "snow_risk": False,
             }
             | vegetation
         ),
@@ -162,6 +163,17 @@ def evidence(**vegetation: Any) -> CellEvidence:
 def test_vegetation_allows_null_values_for_no_data() -> None:
     e = evidence(ndvi_median=None, dense_veg_fraction=None, clear_fraction=0.2)
     assert e.vegetation.ndvi_median is None
+
+
+def test_vegetation_needs_its_snow_risk_flag() -> None:
+    with pytest.raises(ValidationError):
+        VegetationEvidence(
+            ndvi_median=0.1,
+            dense_veg_fraction=0.0,
+            clear_fraction=1.0,
+            imagery_date="2021-04-20",
+            imagery_season="spring",
+        )
 
 
 def test_vegetation_rejects_unknown_season() -> None:

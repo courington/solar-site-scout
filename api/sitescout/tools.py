@@ -18,6 +18,7 @@ from sitescout.models import (
     DistanceQuery,
     DistanceResult,
     TerrainFilter,
+    VegetationFilter,
 )
 from sitescout.store import CellSet, CellSets, Store, StoreError
 
@@ -106,6 +107,29 @@ async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSe
         applied += f" and south_fraction >= {f.min_south_fraction}"
     s = ctx.deps.sets.add(kept, parent_id=parent.cell_set_id, applied=applied)
     stats = ctx.deps.store.field_stats(s.cell_ids, ("slope_p90_deg", "flat_fraction"))
+    return summarize(s, stats, dropped_no_data=no_data)
+
+
+@scout_tools.tool
+async def filter_vegetation(ctx: RunContext[ScoutDeps], f: VegetationFilter) -> CellSetSummary:
+    """Keep the cells in a set with little dense vegetation; returns a new cell set.
+
+    dense_veg_fraction is the share of a cell's clear Sentinel-2 pixels with NDVI at or above DENSE_VEG_NDVI.
+    NDVI can't tell forest from irrigated fields or green pasture, so call it "dense vegetation", never
+    "forest". max_dense_veg_fraction: keep cells at or under this share, 0-1 (default 0.2). Cells with no
+    usable imagery are dropped and counted in dropped_no_data. stats.winter_imagery_cells counts kept cells
+    whose only image is from December-February; stats.snow_risk_cells counts those plus mountain cells (2,700 m
+    and up) imaged November-May. Snow hides vegetation, so mention snow risk when it's not 0.
+    """
+    parent = cell_set(ctx, f.cell_set_id)
+    kept, no_data, winter, snow = ctx.deps.store.filter_vegetation(parent.cell_ids, f.max_dense_veg_fraction)
+    s = ctx.deps.sets.add(
+        kept, parent_id=parent.cell_set_id, applied=f"dense_veg_fraction <= {f.max_dense_veg_fraction}"
+    )
+    stats = ctx.deps.store.field_stats(s.cell_ids, ("dense_veg_fraction",)) | {
+        "winter_imagery_cells": winter,
+        "snow_risk_cells": snow,
+    }
     return summarize(s, stats, dropped_no_data=no_data)
 
 
