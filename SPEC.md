@@ -1,6 +1,6 @@
 # Spec: site scout (an agent that screens Colorado land for utility-scale solar) — V1
 
-Status: draft (2026-12-09), not yet approved.
+Status: draft (2026-12-09, revised the same day), not yet approved.
 Working name: `sitescout`. Suggested name: **Plainsight** (the Eastern Plains are where most candidates will be, and the agent's job is to put its evidence in plain sight). Name availability is not checked.
 Plan: `tasks/plan.md` (not written yet) · Tasks: `tasks/todo.md` (not written yet)
 
@@ -89,7 +89,7 @@ The repository with the grid code, [ESA-PhiLab/Major-TOM](https://github.com/ESA
 
 **Still open** (see Open Questions): the grid-ID mapping between datasets (`990D_37L` vs `MT10_696D_231L`), how to find Colorado's rows in DEM, S2L2A and SigLIP without scanning whole datasets, the embedding dimension, what share-alike requires of a public demo, and the exact attribution wording.
 
-**Task 1 is the risk-first probe,** in the place Saka Wilderness gave its first live Mapbox tile fetch: before any agent code, `tools/probe_major_tom.py` lists Colorado's cells from the VIIRS index, reads one DEM patch, one S2L2A patch's B04, B08 and `cloud_mask`, one VIIRS patch and that cell's SigLIP rows, and records the answers to Open Questions 1–6 in this spec. If a format, size or license answer breaks the plan, it shows up before anything is built on it.
+**Task 1 is the risk-first probe,** in the place Saka Wilderness gave its first live Mapbox tile fetch: before any agent code, `api/scripts/probe_major_tom.py` lists Colorado's cells from the VIIRS index, reads one DEM patch, one S2L2A patch's B04, B08 and `cloud_mask`, one VIIRS patch and that cell's SigLIP rows, and records the answers to Open Questions 1–6 in this spec. If a format, size or license answer breaks the plan, it shows up before anything is built on it.
 
 ## Extraction and the Local Store
 
@@ -132,7 +132,7 @@ All computed in `extract` or in `tools`. The model never computes a number.
 - **"Unforested":** `dense_veg_fraction ≤ 0.2`. NDVI can't separate forest from irrigated cropland or a green pasture, so the agent words this as "little dense vegetation," never "no forest."
 - **Similarity:** cosine similarity between L2-normalized SigLIP embeddings. A cell's score is its best fragment's score against the reference, and the fragment is returned as evidence.
 - **Distance between cells:** haversine between cell centers, in km.
-- **Rank score** (deterministic, in `rank_cells`): a weighted sum of normalized terms the agent picks from a fixed list (`flatness`, `low_vegetation`, `near_development`, `south_facing`, `similarity`), each scaled 0–1 across the cells being ranked, with weights the agent sets (0–1, at least one non-zero). Ties break on `cell_id`. The score is shown with its terms, never as a probability.
+- **Rank score** (deterministic, in `rank_cells`): a weighted sum of normalized terms the agent picks from a fixed list (`flatness`, `low_vegetation`, `near_development`, `south_facing`, `similarity`), each scaled 0–1 across the cells being ranked, with weights the agent sets (0–1, at least one non-zero). Ties break on `cell_id`. The score is shown with its terms, never as a probability. The `similarity` term needs a set that came out of `find_similar` (directly or through later filters); on any other set, `rank_cells` returns an error the agent can read.
 
 Every threshold above lives in `api/sitescout/thresholds.py` with a comment citing where it came from. Changing one is a spec change.
 
@@ -141,6 +141,8 @@ Every threshold above lives in `api/sitescout/thresholds.py` with a comment citi
 **Cell sets by reference.** Colorado has about 2,700 cells. Passing cell lists through the model would cost tokens and invite invented ids, so tools hand back a **cell set id** and a summary, and keep the cells server-side in the run's state (`RunContext.deps`). Only `rank_cells` and `describe_cells` return cell details, and they cap at 10 cells.
 
 **Flow for a typical question:** `resolve_area` → `filter_terrain` → `filter_vegetation` → `filter_development` → optionally `find_similar` → `rank_cells` → final answer. The agent may call them in any order and skip any.
+
+**Places outside Colorado.** The `Lat`/`Lon` bounds stay strict: a tool never receives a point outside Colorado. The system prompt says V1 covers Colorado only, so for an out-of-state place the agent should call no tools and answer with zero candidates, a summary saying V1 covers Colorado only, and the place under `not_evaluated`. If it does pass an out-of-state point, Pydantic AI returns the validation error to the model as a retry, The error only gives the bound that was crossed (for example "less than or equal to 41"), so the system prompt lists Colorado's bounds, letting the model connect the two and explain the refusal. Either way the request ends in a normal 200 answer, never a 4xx or 5xx. The "Outside scope" eval case checks the answer, not which path led there.
 
 | Tool | Input model | Output model | Notes |
 |---|---|---|---|
@@ -159,7 +161,7 @@ Every threshold above lives in `api/sitescout/thresholds.py` with a comment citi
 
 ```python
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 CellId = Annotated[str, Field(pattern=r"^\d+[UD]_\d+[LR]$")]  # normalized form; confirmed in Task 1
 Lat = Annotated[float, Field(ge=37.0, le=41.0)]                # V1 is Colorado only
@@ -206,6 +208,46 @@ class SimilarityQuery(BaseModel):
     reference_point: tuple[Lon, Lat] | None = None
     top_k: int = Field(10, ge=1, le=50)
 
+    @model_validator(mode="after")
+    def one_reference(self) -> "SimilarityQuery":
+        given = [r for r in (self.reference_site, self.reference_cell, self.reference_point) if r is not None]
+        if len(given) != 1:
+            raise ValueError("give exactly one of reference_site, reference_cell or reference_point")
+        return self
+
+class SimilarCell(BaseModel):
+    cell_id: CellId
+    score: float                       # cosine, -1..1, of the cell's best fragment
+    fragment_id: str
+    fragment_imagery_date: str
+
+class SimilarityResult(BaseModel):
+    cell_set_id: str                   # a new set holding the top_k cells, so rank_cells can use it
+    reference: str                     # the site name, cell id or "lat, lon" that was searched for
+    reference_fragment_id: str
+    reference_imagery_date: str
+    searched: int                      # fragments scored
+    cells: list[SimilarCell]           # best first, at most top_k
+
+class DistanceQuery(BaseModel):
+    from_cell: CellId
+    to_cell: CellId | None = None
+    to_point: tuple[Lon, Lat] | None = None
+
+    @model_validator(mode="after")
+    def one_target(self) -> "DistanceQuery":
+        if (self.to_cell is None) == (self.to_point is None):
+            raise ValueError("give exactly one of to_cell or to_point")
+        return self
+
+class DistanceResult(BaseModel):
+    from_cell: CellId
+    to: str                            # the cell id or "lat, lon"
+    distance_km: float                 # haversine between cell centers (or center and point)
+
+class CellIds(BaseModel):
+    cell_ids: list[CellId] = Field(min_length=1, max_length=10)
+
 class TerrainEvidence(BaseModel):
     slope_mean_deg: float
     slope_p90_deg: float
@@ -246,6 +288,12 @@ class RankRequest(BaseModel):
     cell_set_id: str
     weights: dict[RankTerm, Annotated[float, Field(ge=0, le=1)]]
     limit: int = Field(10, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def some_weight(self) -> "RankRequest":
+        if not any(w > 0 for w in self.weights.values()):
+            raise ValueError("at least one weight must be above 0")
+        return self
 
 class RankedCell(BaseModel):
     rank: int
@@ -293,7 +341,7 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 
 ## Model and Cost
 
-- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 4.5, a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Task 8 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
+- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 8 starts, since small models are replaced often. Task 8 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
 - **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison.
 - **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
 
@@ -374,7 +422,7 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 - **Map:** the cell grid is drawn faintly; the requested area is outlined; candidates are filled in one sequential hue by rank with their rank number. Lit blocks are an optional layer. No red, amber or green, and nothing labeled "good" or "suitable."
 - **Candidate list and evidence card:** each row shows rank, county and score. Clicking a row or a cell opens its evidence card: slope p90 and flat fraction, distance to the nearest lit area, dense-vegetation fraction with the imagery date, similarity score and reference (when used), the agent's reasoning, and the score's terms as small bars. Hover links list and map both ways.
 - **Steps:** a collapsible list of tool calls with inputs and the number of cells kept.
-- **Usage line:** model, cost and seconds for the answer ("$0.006 · 6.4 s · Haiku 4.5").
+- **Usage line:** model, cost and seconds for the answer ("$0.006 · 6.4 s · Haiku 5.5").
 - **Always visible:**
   - "Screening only. Cells are about 10 km across, terrain is a 30 m surface model, development is inferred from nighttime light, and nothing here reflects grid capacity, land ownership or permitting."
   - The attributions for Copernicus DEM, VIIRS (EOG), Sentinel-2 and Major TOM, with license links.
@@ -408,7 +456,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 **CI:**
 
 - **Every push:** offline tests only. The agent runs against Pydantic AI's `TestModel` and `FunctionModel` (scripted tool calls), so the tools, the validator and the scorer are tested without a provider key.
-- **Pull requests that touch `agent/`, `tools/`, `thresholds.py`, the prompt or `evals/`, and every push to `main`:** the live eval job runs the 24 cases against `SITESCOUT_MODEL`. It fails below 22 of 24, or more than 2 cases below the latest `main` result. A run spends at most $1 (the job sets a lower daily cap through the same spend guard as the API).
+- **Pull requests that touch `api/sitescout/agent.py`, `tools.py`, `models.py` or `thresholds.py`, or `evals/`, and every push to `main`:** the live eval job runs the 24 cases against `SITESCOUT_MODEL`. It fails below 22 of 24, or more than 2 cases below the latest `main` result. A run spends at most $1 (the job sets a lower daily cap through the same spend guard as the API).
 - **Model comparison:** `make evals MODEL=<id>` runs any candidate locally and writes a results file; the README's table comes from these files.
 
 ## Observability
@@ -473,7 +521,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 ```
 Install:        make install
 Dev:            make dev                    (backend on :8000 against data/, frontend on :5173)
-Probe:          cd api && uv run python -m tools.probe_major_tom   (Task 1; records answers in this spec)
+Probe:          cd api && uv run python -m scripts.probe_major_tom   (Task 1; records answers in this spec)
 Extract:        make extract                (one-time; writes data/; needs the extract group)
 Backend tests:  make test-backend
 Frontend unit:  make test-unit
@@ -500,14 +548,14 @@ api/
     geo.py                 → haversine, bbox and region helpers (pure)
     similarity.py          → cosine top-k over a matrix (pure)
     ranking.py             → term normalization and weighted score (pure)
-    tools.py               → the agent's tools: thin wrappers from models to store + pure functions
-    agent.py               → Agent definition, system prompt, UsageLimits, output validator
+    tools.py               → the agent's tools as a FunctionToolset: thin wrappers from models to store + pure functions
+    agent.py               → Agent definition (registers the toolset), system prompt, UsageLimits, output validator
     api.py                 → FastAPI app: /scout, /cells, /examples, /health
     limits.py              → per-IP limit, access keys, daily cap (Supabase via httpx)
   extract/
     cells.py, dem.py, viirs.py, s2.py, siglip.py, build.py
-  tools/
-    probe_major_tom.py     → Task 1's probe
+  scripts/
+    probe_major_tom.py     → Task 1's probe (one-off scripts live here, apart from the agent's tools.py)
   deploy/
     modal_app.py           → Modal app, Volume and secret wiring
   tests/
@@ -556,11 +604,21 @@ def slope_stats(dem_m: np.ndarray, pixel_m: float = 30.0, flat_max_deg: float = 
 ```
 
 ```python
-# api/sitescout/tools.py
-@agent.tool
+# api/sitescout/tools.py: no import of agent.py, so the tools can be tested on their own
+from pydantic_ai import RunContext
+from pydantic_ai.toolsets import FunctionToolset
+
+scout_tools = FunctionToolset[ScoutDeps]()
+
+@scout_tools.tool
 async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSetSummary:
     """Keep cells in a set whose 90th-percentile slope and flat fraction meet the limits."""
     return ctx.deps.store.filter_terrain(f)
+```
+
+```python
+# api/sitescout/agent.py: the agent imports the tools, never the other way round
+agent = Agent(model, deps_type=ScoutDeps, output_type=SiteScoutAnswer, toolsets=[scout_tools])
 ```
 
 - Tool docstrings are the model's documentation: one sentence of what, then the units of each limit.
@@ -679,13 +737,13 @@ These go in the README and, in short form, in the UI caveat.
 6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
 7. **Default model:** chosen in Task 8 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 8.*
 8. **Directory names:** `api/` and `web/`. *Default proposed; rename before Task 2 if you'd rather use project-specific names, as Saka Wilderness does with `green/` and `gates/`.*
-9. **Name:** keep `sitescout` until approval, then decide on Plainsight or another name before the repository goes public.
+9. **Name:** the repository is already public as `solar-site-scout`. Keep `sitescout` as the package name until approval, then decide on Plainsight or another name before the demo is deployed or announced. A rename later means renaming the repository, the package and the Modal app.
 
 ## Open Questions
 
 1. **Grid-cell ids across datasets.** Core-DEM uses `990D_37L`; the VIIRS index uses `MT10_696D_231L` with separate 100 km and 1000 km codes; SigLIP has `grid_cell` plus `grid_row_u` and `grid_col_r`. Is `MT10_` just a prefix on the same 10 km id, so the datasets join on the stripped form? *Task 1.*
 2. **Finding Colorado's rows without scanning terabytes.** The VIIRS index gives cell ids and bounding boxes. For Core-DEM and Core-S2L2A, does the `metadata` subset map `grid_cell` to a shard and row (the cards don't say)? For SigLIP, can `centre_lat`/`centre_lon` be filtered with Parquet column projection and range reads rather than a 48.8 GB download? *Task 1.*
-3. **Licenses and share-alike.** Three of the four cards are tagged CC BY-SA 4.0, and the DEM card adds "all rights reserved" for Copernicus WorldDEM-30. Does serving per-cell statistics derived from these data, and publishing the extracted Parquet, require releasing those under CC BY-SA? Can the store be published at all, or only the extraction code? What exact attribution does each source want? The org page names no license, so each card's tag is the only statement found so far. *Task 1, before the store is published; ask the Major TOM maintainers if the cards don't settle it.*
+3. **Licenses and share-alike.** Three of the four cards are tagged CC BY-SA 4.0, and the DEM card adds "all rights reserved" for Copernicus WorldDEM-30. Does serving per-cell statistics derived from these data, and publishing the extracted Parquet, require releasing those under CC BY-SA? Can the store be published at all, or only the extraction code? What exact attribution does each source want? The org page names no license, so each card's tag is the only statement found so far. **The repository is already public,** so this must be settled before any derived data is committed, attached to a release or served by the deployed demo. Until then `data/`, the fixtures in `api/tests/fixtures/` and `evals/results/` stay out of git or hold no per-cell values (the `.gitignore` already keeps `data/` out). *Task 1, before anything derived from the datasets is published; ask the Major TOM maintainers if the cards don't settle it.*
 4. **File formats in detail.** The DEM GeoTIFF's exact CRS tag and pixel layout, whether `DEM` bytes open in rasterio without extra steps, the S2L2A band encoding (scale and offset to reflectance), and the VIIRS patch format inside its shards. *Task 1, from the recorded fixtures.*
 5. **Embedding dimension and fragments per cell.** The SigLIP viewer shows about 1,150 values per embedding, and the row count suggests 9 fragments per cell. Confirm both, and whether any cell has embeddings from more than one date. *Task 1.*
 6. **What `admin:district` holds in the VIIRS index.** If it's the county, `regions.json` comes from the index; if not, county outlines come from the US Census (public domain). *Task 1.*
