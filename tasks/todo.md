@@ -146,12 +146,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** The first vertical slice. `store.py` opens DuckDB over the Parquet files and keeps a cell-set registry per run (sets by reference, with `parent_id`). `tools.py` creates the `FunctionToolset` with `resolve_area`. A builder script writes the synthetic 20-cell fixture store that every later tool test uses (plan Architecture Decision 2).
 
 **Acceptance criteria:**
-- [ ] `resolve_area` handles region, county, bbox and "colorado", and returns a `CellSetSummary`
-- [ ] An unknown region or `cell_set_id` returns an error message the model can read, not a stack trace
-- [ ] The fixture store is built by a script, contains no Major TOM data, and is small enough to commit
+- [x] `resolve_area` handles region, county, bbox and "colorado", and returns a `CellSetSummary`
+- [x] An unknown region or `cell_set_id` returns an error message the model can read, not a stack trace
+- [x] The fixture store is built by a script, contains no Major TOM data, and is small enough to commit
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_tools.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_tools.py`
 
 **Dependencies:** Task 5
 
