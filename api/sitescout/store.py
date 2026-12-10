@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import logfire
 import numpy as np
 
 from sitescout.geo import haversine_km
@@ -145,7 +146,11 @@ class Store:
 
     def _query(self, sql: str, params: Sequence[Any] = ()) -> list[tuple]:
         # A cursor per query: DuckDB connections aren't safe to share across concurrent requests.
-        return self._con.cursor().execute(sql, list(params)).fetchall()
+        # A span per query (SPEC.md, Observability); the SQL is ours, the parameters stay out of the span.
+        with logfire.span("duckdb query", sql=" ".join(sql.split())[:500]) as span:
+            rows = self._con.cursor().execute(sql, list(params)).fetchall()
+            span.set_attribute("rows", len(rows))
+        return rows
 
     # ------------------------------------------------------------ areas
 
@@ -264,11 +269,11 @@ class Store:
         """Each known cell's evidence fields by cell_id; unknown ids are left out."""
         if not cell_ids:
             return {}
-        cur = self._con.cursor().execute(
+        rows = self._query(
             f"select {', '.join(EVIDENCE_FIELDS)} from cells where cell_id in (select unnest(?)) order by cell_id",
-            [list(cell_ids)],
+            (list(cell_ids),),
         )
-        return {r[0]: dict(zip(EVIDENCE_FIELDS, r, strict=True)) for r in cur.fetchall()}
+        return {r[0]: dict(zip(EVIDENCE_FIELDS, r, strict=True)) for r in rows}
 
     def fragment_imagery_date(self, fragment_id: str) -> str:
         emb = self.embeddings()

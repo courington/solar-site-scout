@@ -365,7 +365,8 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 - [x] Success criterion 2 met
 - [x] Manual check 1 recorded
 - [x] Every tool tested on the fixture store
-- [ ] Owner reviews; Open Question 3 status checked before any release of `data/`
+- [x] Owner reviews (PR 16 merged, 2026-12-10)
+- [ ] Open Question 3 status checked before any release of `data/`
 
 ---
 
@@ -376,12 +377,15 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** `agent.py`: the system prompt (screening-only framing, Colorado bounds, no math in the model, the cell-set workflow), `ScoutDeps`, toolset registration, `UsageLimits` and the wall-time timeout, model from `SITESCOUT_MODEL`. Instrument with Logfire. Offline tests script full runs with `FunctionModel`.
 
 **Acceptance criteria:**
-- [ ] A scripted run (area → terrain → development → rank → answer) yields a valid `SiteScoutAnswer` with steps and usage collected
-- [ ] `UsageLimits` stops a scripted runaway loop at 10 requests
-- [ ] Logfire spans for the run and each tool appear locally (console exporter) with the attributes in Observability
+- [x] A scripted run (area → terrain → development → rank → answer) yields a valid `SiteScoutAnswer` with steps and usage collected
+  - Steps come from a `StepRecorder` toolset wrapper (name, input, result count, ms, retry message); `Step` and `Usage` are in the spec's models.
+- [x] `UsageLimits` stops a scripted runaway loop at 10 requests
+  - Token, cost and wall-time caps too; each raises `BudgetExceeded` with its reason.
+- [x] Logfire spans for the run and each tool appear locally (console exporter) with the attributes in Observability
+  - Checked with `capfire` in the tests and by eye with `observability.configure(console=True)`.
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_agent_offline.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_agent_offline.py`
 
 **Dependencies:** Checkpoint 4
 

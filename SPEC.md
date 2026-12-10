@@ -208,7 +208,7 @@ Every threshold above lives in `api/sitescout/thresholds.py` with a comment citi
 **Core models** (`api/sitescout/models.py`, Pydantic v2; every tool input and output is one of these):
 
 ```python
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 CellId = Annotated[str, Field(pattern=r"^\d+[UD]_\d+[LR]$")]  # normalized form; confirmed in Task 1
@@ -379,6 +379,23 @@ class SiteScoutAnswer(BaseModel):
     candidates: list[Candidate] = Field(max_length=10)
     summary: str = Field(max_length=600)
     caveats: list[str]                 # always includes the screening-only caveat
+
+# What a run adds around the answer; Task 19's ScoutResponse wraps them
+
+class Step(BaseModel):
+    tool: str
+    input: dict[str, Any]              # the tool's arguments as the model sent them
+    result_count: int | None           # cells in the new set or cells returned; None for a retried call or a distance
+    ms: int
+    error: str | None = None           # the retry message the model got back, if the call failed
+
+class Usage(BaseModel):
+    model: str
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None             # None when the model has no published price
+    latency_ms: int
 ```
 
 The API wraps `SiteScoutAnswer` in a `ScoutResponse` that adds what the model doesn't write: `steps` (each tool call's name, input, result count and milliseconds), `usage` (model, requests, input and output tokens, cost in USD, latency), `data` (the manifest's revisions and years) and `cached` (true for a stored example answer).
@@ -406,7 +423,7 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
   | Cost | $0.01 | $0.03 |
   | Wall time | 8 s | 25 s |
 
-  A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend.
+  A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend. *Built in Task 15:* `agent.run_scout` passes `UsageLimits(request_limit, total_tokens_limit, cost_limit)` from `thresholds.py` and wraps the run in an `asyncio` timeout; a stop raises `BudgetExceeded` with its reason (`requests`, `tokens`, `cost` or `wall_time`), the steps so far and the usage so far. Cost comes from Pydantic AI's price data. A model with no published price there reports `cost_usd: null`, and its cost cap can't be enforced, so Task 18 picks only priced models.
 - **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 18 records the real split from Logfire.
 - **No vector math or ranking in the model.** Ranking is deterministic, so a cheaper model loses wording quality, not correctness.
 
@@ -516,7 +533,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 ## Observability
 
 - **Logfire** traces every request: `logfire.instrument_fastapi()` for the HTTP span, `logfire.instrument_pydantic_ai()` for the agent run, model requests and tool calls, and a span per DuckDB query in `store`.
-- **Attributes on the agent span:** model, question length, requests, input and output tokens, cost in USD, cell-set sizes after each tool, validator retries, `budget_exceeded`.
+- **Attributes on the agent span** (`scout run`, around Pydantic AI's `invoke_agent sitescout`, `chat <model>` and `execute_tool <tool>` spans): `model`, `question_length`, `requests`, `input_tokens`, `output_tokens`, `cost_usd` (left out when the model has no published price, never logged as 0), `cell_set_sizes` (JSON list, one per tool call that returned cells), `validator_retries`, `budget_exceeded` and, on a stop, `budget_reason`. Each store query is a `duckdb query` span with its SQL and row count; parameters stay out. Spans go to Logfire only when `LOGFIRE_TOKEN` is set; `observability.configure(console=True)` prints them locally.
 - **Eval runs are traced too,** tagged `eval` with the case id, so a failing case links to its trace.
 - **No secrets in spans.** Access keys are hashed before they're logged, and provider keys never appear. Logfire's default scrubbing stays on. Questions are stored in full, and the demo page says so.
 - Every `ScoutResponse` carries a `trace_id`, shown as a small link in the UI when the access key belongs to the owner.
