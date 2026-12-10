@@ -205,7 +205,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Verification:**
 - [x] Tests pass: `cd api && uv run pytest tests/test_extract_viirs.py`
-- [ ] Manual check: lit blocks over Mapbox satellite for Weld County line up with towns and well pads (a map over Census places is in data/work/weld_lit_blocks.svg; the satellite check is the owner's)
+- [x] Manual check: lit blocks over Mapbox satellite for Weld County line up with towns and well pads (owner checked 2026-12-10)
 
 **Dependencies:** Task 7
 
