@@ -350,7 +350,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Verification:**
 - [x] Command: `make extract` twice, then `shasum data/*.parquet` compared
 - [x] Manual check: Manual check 1 (store sanity, 10 cells) done and recorded in the spec
-  - First pass by Claude (`api/scripts/spot_check.py`); owner confirms at Checkpoint 4.
+  - First pass by Claude (`api/scripts/spot_check.py`); the owner confirmed it on 2026-12-10.
 
 **Dependencies:** Task 13
 
@@ -362,9 +362,9 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Small
 
 ## Checkpoint 4: Store complete
-- [ ] Success criterion 2 met
-- [ ] Manual check 1 recorded
-- [ ] Every tool tested on the fixture store
+- [x] Success criterion 2 met
+- [x] Manual check 1 recorded
+- [x] Every tool tested on the fixture store
 - [ ] Owner reviews; Open Question 3 status checked before any release of `data/`
 
 ---

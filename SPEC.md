@@ -703,7 +703,7 @@ agent = Agent(model, deps_type=ScoutDeps, output_type=SiteScoutAnswer, toolsets=
 2. **Flagship question:** run it live on the chosen model and check that the top 5 candidates make sense on satellite imagery, with cost and latency recorded.
 3. **Similarity:** for each reference site, check that the fragment containing it shows the solar plant in its imagery (Open Question 8), and that the top 5 similar cells look like what the reference looks like.
 
-**Manual check 1, first pass (Task 14, 2026-12-10).** Claude's pass; the owner confirms at Checkpoint 4. `api/scripts/spot_check.py` picks 10 cells by fixed rules and renders each cell's Sentinel-2 true-color patch (the product its vegetation came from) beside a hillshade of its DEM patch (`data/work/spot_check.png`, not committed).
+**Manual check 1 (Task 14, 2026-12-10).** Claude's first pass, confirmed by the owner the same day. `api/scripts/spot_check.py` picks 10 cells by fixed rules and renders each cell's Sentinel-2 true-color patch (the product its vegetation came from) beside a hillshade of its DEM patch (`data/work/spot_check.png`, not committed).
 
 | Pick | Cell | Values | What the tiles show |
 |---|---|---|---|
