@@ -199,13 +199,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Extraction step 3. Read each cell's VIIRS composite (its one year, 2016–2023, or the later of two) with one range read, average it to 1 km blocks, record `viirs_year`, and write the radiance statistics and `data/work/lit_blocks.parquet`. Calibrate `LIT_MIN_RADIANCE` so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland doesn't. Record the value and its evidence (the towns and rangeland cells checked) in `thresholds.py`. Answers Open Question 7 for lighting.
 
 **Acceptance criteria:**
-- [ ] At least 20 towns over 1,000 people and 20 rangeland points checked, spread across composite years; the chosen value gets the stated share right, and the misses are listed
-- [ ] Block averaging is tested on a synthetic patch with a known answer
-- [ ] `lit_blocks.parquet` row count is in the spec's "tens of thousands" range, or the spec is corrected
+- [x] At least 20 towns over 1,000 people and 20 rangeland points checked, spread across composite years; the chosen value gets the stated share right, and the misses are listed
+- [x] Block averaging is tested on a synthetic patch with a known answer
+- [x] `lit_blocks.parquet` row count is in the spec's "tens of thousands" range, or the spec is corrected
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_extract_viirs.py`
-- [ ] Manual check: lit blocks over Mapbox satellite for Weld County line up with towns and well pads
+- [x] Tests pass: `cd api && uv run pytest tests/test_extract_viirs.py`
+- [x] Manual check: lit blocks over Mapbox satellite for Weld County line up with towns and well pads (owner checked 2026-12-10)
 
 **Dependencies:** Task 7
 

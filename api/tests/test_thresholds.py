@@ -37,9 +37,10 @@ def test_every_threshold_has_a_source_comment() -> None:
     assert not missing, f"thresholds without a 'Source:' comment directly above: {missing}"
 
 
-def test_uncalibrated_thresholds_are_marked() -> None:
-    assert thresholds.LIT_MIN_RADIANCE is None, "calibrated in Task 8; until then it must stay None"
-    assert "UNCALIBRATED" in comment_above(constant_lines()["LIT_MIN_RADIANCE"])
+def test_lit_threshold_is_calibrated_with_its_evidence() -> None:
+    assert thresholds.LIT_MIN_RADIANCE == 0.6
+    comment = comment_above(constant_lines()["LIT_MIN_RADIANCE"])
+    assert "calibrated in Task 8" in comment and "UNCALIBRATED" not in comment
 
 
 def test_spec_defaults() -> None:

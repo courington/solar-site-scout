@@ -9,7 +9,6 @@ read; terrain_note records why, and also flags partial coverage (valid_fraction 
 """
 
 import json
-from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from extract.parts import combine_parts, pending, write_part
 from extract.sources import REVISIONS, hf_file, read_rows, shard_from_url, with_retries, work_dir
 from sitescout.terrain import slope_stats
 from sitescout.thresholds import DEM_NODATA
@@ -57,24 +57,6 @@ def terrain_row(cell_id: str, tiff: bytes) -> dict[str, Any]:
     }
 
 
-def part_path(parts_dir: Path, shard: str) -> Path:
-    return parts_dir / (Path(shard).stem + ".parquet")
-
-
-def pending_shards(shards: Sequence[str], parts_dir: Path) -> list[str]:
-    return [s for s in shards if not part_path(parts_dir, s).exists()]
-
-
-def combine_parts(parts_dir: Path, cell_ids: Sequence[str]) -> pa.Table:
-    """All parts as one table sorted by cell_id; fails if any expected cell is missing."""
-    table = pa.concat_tables([pq.read_table(p, schema=SCHEMA) for p in sorted(parts_dir.glob("*.parquet"))])
-    table = table.sort_by("cell_id")
-    missing = sorted(set(cell_ids) - set(table.column("cell_id").to_pylist()))
-    if missing:
-        raise ValueError(f"{len(missing)} cells have no terrain row: {missing[:10]}")
-    return table
-
-
 def extract_shard(shard: str, cells: list[tuple[str, int]], parts_dir: Path) -> int:
     """Read one shard's cells and write its part atomically, so an interrupted shard is redone."""
     records = with_retries(lambda: read_rows(DEM, shard, [row for _, row in cells], ["grid_cell", "DEM"]))
@@ -83,9 +65,7 @@ def extract_shard(shard: str, cells: list[tuple[str, int]], parts_dir: Path) -> 
         if rec["grid_cell"] != cell_id:
             raise ValueError(f"{shard}: expected {cell_id}, got {rec['grid_cell']}")
         rows.append(terrain_row(cell_id, rec["DEM"]))
-    tmp = part_path(parts_dir, shard).with_suffix(".tmp")
-    pq.write_table(pa.Table.from_pylist(rows, schema=SCHEMA), tmp)
-    tmp.rename(part_path(parts_dir, shard))
+    write_part(pa.Table.from_pylist(rows, schema=SCHEMA), parts_dir, shard)
     return len(rows)
 
 
@@ -102,14 +82,14 @@ def main(workers: int = 4) -> None:
     by_shard: dict[str, list[tuple[str, int]]] = {}
     for cell_id, url, row in rows:
         by_shard.setdefault(shard_from_url(url), []).append((cell_id, int(row)))
-    todo = pending_shards(sorted(by_shard), parts_dir)
+    todo = pending(sorted(by_shard), parts_dir)
     print(f"{len(rows)} cells in {len(by_shard)} shards; {len(todo)} shards to read")
     with ThreadPoolExecutor(workers) as pool:
         futures = {s: pool.submit(extract_shard, s, by_shard[s], parts_dir) for s in todo}
         for i, (shard, fut) in enumerate(futures.items(), 1):
             print(f"  [{i}/{len(todo)}] {shard}: {fut.result()} cells")
 
-    table = combine_parts(parts_dir, [r[0] for r in rows])
+    table = combine_parts(parts_dir, SCHEMA, [r[0] for r in rows])
     pq.write_table(table, out / "terrain.parquet", compression="zstd")
     notes = [n for n in table.column("terrain_note").to_pylist() if n]
     record = {

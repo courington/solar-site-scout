@@ -47,10 +47,22 @@ DEM_NODATA = -32767.0
 
 # ---------------------------------------------------------------- development
 
-# Source: SPEC.md Definitions, "Lit block". UNCALIBRATED: set in Task 8 so Colorado's incorporated
-# towns over about 1,000 people show as lit and open rangeland does not. None until then, so any
-# code that uses it before calibration fails loudly.
-LIT_MIN_RADIANCE: float | None = None
+# Source: calibrated in Task 8 (2026-12-10), nW/cm2/sr of a 1 km block's mean annual median radiance;
+# full evidence in data/work/lit_calibration.json (extract.lit_calibration).
+#   Lit samples: all 148 Colorado incorporated places over 1,000 people (2020 Census base) whose
+#     Gazetteer internal point lies in a block grid (Leadville's is 1.06 km from the nearest block center,
+#     in a gap between two cells' grids), at the nearest 1 km block, from every composite year 2016-2023.
+#   Unlit samples: 70 rangeland blocks, 10 per composite year, drawn with a fixed seed from flat cells at
+#     least 25 km from any Census place.
+#   At 0.6: 144 / 148 towns lit (97%); missed Minturn 0.32, Winter Park 0.49, Keenesburg 0.52, Fraser 0.59
+#     (mountain-valley and small plains towns whose center block is dim). 69 / 70 rangeland blocks unlit;
+#     missed 455U_883L block 18 (40.94 N, 104.78 W, Weld County near the Wyoming line, 0.85).
+#   Why 0.6 and not the sample optimum 0.45 (147 / 148, 69 / 70): background radiance rises by composite
+#     year (median block 0.08 in 2016, 0.40 in 2023). Over all 25,062 flat blocks 25 km or more from any
+#     Census place, 0.45 marks 3.0% lit in 2023; 0.6 keeps every year at or under 0.7%. Higher values
+#     lose more towns for little gain (0.9: 141 / 148 towns, 0.5% at most).
+#   At 0.6 the store has 21,733 lit blocks in 922 cells.
+LIT_MIN_RADIANCE: float | None = 0.6
 # Source: SPEC.md Definitions, "Lit block" (1 km blocks inside each 10 m VIIRS patch).
 LIT_BLOCK_KM = 1.0
 

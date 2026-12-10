@@ -8,7 +8,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from extract.dem import combine_parts, part_path, pending_shards, terrain_row
+from extract.dem import SCHEMA, terrain_row
+from extract.parts import combine_parts, part_path, pending
 from tests.terrain_synthetic import plane
 
 RECORDED = Path(__file__).parent / "fixtures" / "recorded" / "dem_436U_896L.tif"
@@ -97,20 +98,20 @@ def terrain_row_stub(cell_id: str) -> dict:
 def test_pending_shards_skips_finished_ones(tmp_path: Path) -> None:
     write_part(tmp_path, "images/part_00001.parquet", ["1U_1L"])
     shards = ["images/part_00001.parquet", "images/part_00002.parquet"]
-    assert pending_shards(shards, tmp_path) == ["images/part_00002.parquet"]
+    assert pending(shards, tmp_path) == ["images/part_00002.parquet"]
 
 
 def test_combine_sorts_by_cell_id(tmp_path: Path) -> None:
     write_part(tmp_path, "images/part_00002.parquet", ["2U_1L", "1U_9L"])
     write_part(tmp_path, "images/part_00001.parquet", ["1U_1L"])
-    table = combine_parts(tmp_path, ["1U_1L", "1U_9L", "2U_1L"])
+    table = combine_parts(tmp_path, SCHEMA, ["1U_1L", "1U_9L", "2U_1L"])
     assert table.column("cell_id").to_pylist() == ["1U_1L", "1U_9L", "2U_1L"]
 
 
 def test_combine_fails_on_a_missing_cell(tmp_path: Path) -> None:
     write_part(tmp_path, "images/part_00001.parquet", ["1U_1L"])
     with pytest.raises(ValueError, match="2U_2L"):
-        combine_parts(tmp_path, ["1U_1L", "2U_2L"])
+        combine_parts(tmp_path, SCHEMA, ["1U_1L", "2U_2L"])
 
 
 # ---------------------------------------------------------------- the recorded real patch (Task 1)
