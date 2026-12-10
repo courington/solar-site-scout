@@ -1,8 +1,8 @@
 # Spec: site scout (an agent that screens Colorado land for utility-scale solar) — V1
 
-Status: draft (2026-12-09, revised the same day), not yet approved.
+Status: approved (2026-12-09). The proposed defaults in Decisions are accepted; Decisions 7 and 9 stay open as noted there.
 Working name: `sitescout`. Suggested name: **Plainsight** (the Eastern Plains are where most candidates will be, and the agent's job is to put its evidence in plain sight). Name availability is not checked.
-Plan: `tasks/plan.md` (not written yet) · Tasks: `tasks/todo.md` (not written yet)
+Plan: `tasks/plan.md` · Tasks: `tasks/todo.md`
 
 ## Objective
 
@@ -126,7 +126,7 @@ All computed in `extract` or in `tools`. The model never computes a number.
 - **Slope statistics per cell** (over valid pixels): `slope_mean_deg`, `slope_p90_deg`, `flat_fraction` (share of pixels at or under `FLAT_MAX_DEG`, 5°), `south_fraction` (share of pixels with slope ≥ 2° and aspect 135–225°), `elevation_mean_m`, `valid_fraction`.
 - **"Flat"** in a question maps to `slope_p90_deg ≤ FLAT_MAX_DEG` and `flat_fraction ≥ 0.6` unless the user gives a number. 5° is `sitescout`'s default for screening, not an engineering standard; the agent states the threshold it used.
 - **Radiance statistics per cell:** `radiance_mean`, `radiance_p95` (nW/cm²/sr, from the 2024 `median` layer), `lit_fraction` (share of 1 km blocks at or above `LIT_MIN_RADIANCE`).
-- **Lit block:** a 1 km block whose mean radiance is at or above `LIT_MIN_RADIANCE`. The value is set in Task 3 so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland does not. It is recorded with its evidence in `thresholds.py`.
+- **Lit block:** a 1 km block whose mean radiance is at or above `LIT_MIN_RADIANCE`. The value is set in Task 8 so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland does not. It is recorded with its evidence in `thresholds.py`.
 - **Distance to development:** the haversine distance from a cell's center to the nearest lit block center in any cell, `dev_distance_km`. A cell containing a lit block has its own distance (the nearest block, possibly under 1 km), not zero.
 - **NDVI statistics per cell** (clear pixels only): `ndvi_median`, `dense_veg_fraction` (share of clear pixels with NDVI ≥ `DENSE_VEG_NDVI`, 0.5 to start), `clear_fraction`, `imagery_date`. A cell with `clear_fraction` under 0.5 has null vegetation values.
 - **"Unforested":** `dense_veg_fraction ≤ 0.2`. NDVI can't separate forest from irrigated cropland or a green pasture, so the agent words this as "little dense vegetation," never "no forest."
@@ -341,7 +341,7 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 
 ## Model and Cost
 
-- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 8 starts, since small models are replaced often. Task 8 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
+- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
 - **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison.
 - **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
 
@@ -353,7 +353,7 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
   | Wall time | 8 s | 25 s |
 
   A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend.
-- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 8 records the real split from Logfire.
+- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 18 records the real split from Logfire.
 - **No vector math or ranking in the model.** Ranking is deterministic, so a cheaper model loses wording quality, not correctness.
 
 ## API Contract
@@ -735,7 +735,7 @@ These go in the README and, in short form, in the UI caveat.
 4. **Vector search:** a numpy matrix in memory (about 25,000 × the embedding dimension, under 150 MB as float32) over DuckDB `vss`. *Default proposed; simpler, and fast enough at this size.*
 5. **Places:** counties and presets from `regions.json`, no geocoding service. *Default proposed; keeps runs deterministic and evals stable.*
 6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
-7. **Default model:** chosen in Task 8 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 8.*
+7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.*
 8. **Directory names:** `api/` and `web/`. *Default proposed; rename before Task 2 if you'd rather use project-specific names, as Saka Wilderness does with `green/` and `gates/`.*
 9. **Name:** the repository is already public as `solar-site-scout`. Keep `sitescout` as the package name until approval, then decide on Plainsight or another name before the demo is deployed or announced. A rename later means renaming the repository, the package and the Modal app.
 
@@ -747,8 +747,8 @@ These go in the README and, in short form, in the UI caveat.
 4. **File formats in detail.** The DEM GeoTIFF's exact CRS tag and pixel layout, whether `DEM` bytes open in rasterio without extra steps, the S2L2A band encoding (scale and offset to reflectance), and the VIIRS patch format inside its shards. *Task 1, from the recorded fixtures.*
 5. **Embedding dimension and fragments per cell.** The SigLIP viewer shows about 1,150 values per embedding, and the row count suggests 9 fragments per cell. Confirm both, and whether any cell has embeddings from more than one date. *Task 1.*
 6. **What `admin:district` holds in the VIIRS index.** If it's the county, `regions.json` comes from the index; if not, county outlines come from the US Census (public domain). *Task 1.*
-7. **Thresholds.** `LIT_MIN_RADIANCE`, `DENSE_VEG_NDVI` and the "flat" default need calibrating on known Colorado places. *Tasks 3–4, recorded in `thresholds.py`.*
-8. **Reference solar farms.** Which public source gives Colorado plant coordinates and in-service years (EIA-860 is the likely one; license and format to verify), and does each plant's fragment imagery date fall after its construction? A reference imaged before it was built would make similarity search find bare land. *Task 6.*
+7. **Thresholds.** `LIT_MIN_RADIANCE`, `DENSE_VEG_NDVI` and the "flat" default need calibrating on known Colorado places. *Tasks 7, 8 and 10, recorded in `thresholds.py`.*
+8. **Reference solar farms.** Which public source gives Colorado plant coordinates and in-service years (EIA-860 is the likely one; license and format to verify), and does each plant's fragment imagery date fall after its construction? A reference imaged before it was built would make similarity search find bare land. *Task 12.*
 9. **Text search.** Does the stock SigLIP checkpoint reproduce a stored image embedding (cosine ≥ 0.99), and what are the text encoder's cold start and memory on Modal? *Stretch; after V1.*
-10. **Model prices and the eval bar.** Are $0.01 median and 22 of 24 the right targets once real runs exist? *Revisit at Task 8.*
+10. **Model prices and the eval bar.** Are $0.01 median and 22 of 24 the right targets once real runs exist? *Revisit at Task 18.*
 11. **Is the 2024 VIIRS year right for all cells,** or should the extract keep 2016 too, to show growth? *V1 keeps 2024 only unless the owner asks.*
