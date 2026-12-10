@@ -105,6 +105,9 @@ SHARED_VECTOR_MIN_CELLS = 3
 # Source: Core-S2RGB-SigLIP window geometry (384 px at 10 m: half its diagonal is 2.72 km). A reference point
 # farther than this from every fragment center isn't inside any window, so find_similar refuses it.
 FRAGMENT_REACH_KM = 2.72
+# Source: as FRAGMENT_REACH_KM: a window is 3.84 km square, so a point is inside it within 1.92 km of the center
+# east-west and north-south. Reference sites must be inside their fragment's window, not just near it.
+FRAGMENT_HALF_SIDE_KM = 1.92
 
 # ---------------------------------------------------------------- agent and answers
 

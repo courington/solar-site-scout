@@ -1,0 +1,17 @@
+[
+ {
+  "name": "Fixture Solar One",
+  "county": "Lincoln",
+  "lat": 39.212,
+  "lon": -103.692,
+  "in_service_year": 2015,
+  "capacity_mw_ac": 50.0,
+  "area_km2": 1.0,
+  "uspvdb_case_id": null,
+  "eia_plant_id": null,
+  "fragment_id": "436U_894L:0:342",
+  "cell_id": "436U_894L",
+  "imagery_date": "2020-02-11",
+  "km_from_fragment_center": 0.3
+ }
+]
