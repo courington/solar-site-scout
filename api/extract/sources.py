@@ -111,3 +111,19 @@ def with_retries[T](fn: Callable[[], T], attempts: int = 4, first_wait_s: float 
             print(f"  retrying in {wait:.0f}s after {type(e).__name__}: {e}")
             time.sleep(wait)
     raise AssertionError("unreachable")
+
+
+def read_ranges(repo: str, path: str, ranges: list[tuple[int, int]]) -> list[bytes]:
+    """Byte ranges (offset, size) of one file at the pinned revision, read in the order given."""
+    from huggingface_hub import HfFileSystem  # extract group only
+
+    fs = HfFileSystem()
+    out = []
+    with fs.open(f"datasets/{repo}@{REVISIONS[repo]}/{path}", "rb", block_size=1 << 16) as f:
+        for offset, size in ranges:
+            f.seek(offset)
+            data = f.read(size)
+            if len(data) != size:
+                raise OSError(f"{path}: short read at {offset} ({len(data)} of {size} bytes)")
+            out.append(data)
+    return out
