@@ -17,6 +17,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from extract.build import CELLS_SCHEMA
 from extract.cells import polygon_wkb
 from extract.regions import Preset, build_regions
 from extract.siglip import schema as siglip_schema
@@ -132,6 +133,7 @@ def vegetation_columns(county: str, i: int) -> dict[str, Any]:
         "imagery_season": SEASON_BY_MONTH[int(date[5:7])],
         "snow_risk": SEASON_BY_MONTH[int(date[5:7])] == "winter"
         or (int(date[5:7]) in SNOW_SEASON_MONTHS and (county, i) in ELEVATION_OVERRIDE_M),
+        "s2_product_id": f"synthetic-{date}",
         "veg_note": note,
     }
 
@@ -193,38 +195,7 @@ def fixture_cells() -> list[dict[str, Any]]:
 
 
 def cells_table(cells: list[dict[str, Any]]) -> pa.Table:
-    schema = pa.schema(
-        [
-            ("cell_id", pa.string()),
-            ("lat", pa.float64()),
-            ("lon", pa.float64()),
-            ("utm_crs", pa.string()),
-            ("footprint", pa.binary()),
-            ("county", pa.string()),
-            ("county_source", pa.string()),
-            ("viirs_year", pa.int16()),
-            ("slope_mean_deg", pa.float64()),
-            ("slope_p90_deg", pa.float64()),
-            ("flat_fraction", pa.float64()),
-            ("south_fraction", pa.float64()),
-            ("elevation_mean_m", pa.float64()),
-            ("valid_fraction", pa.float64()),
-            ("terrain_note", pa.string()),
-            ("radiance_mean", pa.float64()),
-            ("radiance_p95", pa.float64()),
-            ("lit_fraction", pa.float64()),
-            ("dev_distance_km", pa.float64()),
-            ("viirs_note", pa.string()),
-            ("ndvi_median", pa.float64()),
-            ("dense_veg_fraction", pa.float64()),
-            ("clear_fraction", pa.float64()),
-            ("imagery_date", pa.string()),
-            ("imagery_season", pa.string()),
-            ("snow_risk", pa.bool_()),
-            ("veg_note", pa.string()),
-        ]
-    )
-    return pa.Table.from_pylist(cells, schema=schema)
+    return pa.Table.from_pylist(cells, schema=CELLS_SCHEMA)
 
 
 # Synthetic SigLIP fragments: 4 per cell (a 2 x 2 layout, not the real 3 x 3) of 8 dimensions (not 1,152).
