@@ -12,7 +12,7 @@ def test_committed_store_matches_the_builder(tmp_path: Path) -> None:
     build(tmp_path)
     for name in ("cells.parquet", "embeddings.parquet"):
         assert pq.read_table(tmp_path / name).equals(pq.read_table(STORE_DIR / name)), name
-    for name in ("regions.json", "manifest.json"):
+    for name in ("regions.json", "manifest.json", "reference_sites.json"):
         assert json.loads((tmp_path / name).read_text()) == json.loads((STORE_DIR / name).read_text()), name
 
 

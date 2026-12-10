@@ -185,21 +185,24 @@ async def measure_distance(ctx: RunContext[ScoutDeps], q: DistanceQuery) -> Dist
 async def find_similar(ctx: RunContext[ScoutDeps], q: SimilarityQuery) -> SimilarityResult:
     """Find the cells in a set whose Sentinel-2 imagery looks most like a reference; returns a new cell set.
 
-    Give exactly one reference: reference_cell (a cell_id), or reference_point ((lon, lat) in degrees, inside
-    one of Colorado's cells). Each cell is about 9 overlapping 3.8 km image fragments; a cell scores its best
+    Give exactly one reference: reference_site (the name of a known operating solar plant), reference_cell
+    (a cell_id), or reference_point ((lon, lat) in degrees, inside one of Colorado's cells). An unknown site
+    name gets the list of known ones. Each cell is about 9 overlapping 3.8 km image fragments; a cell scores its best
     fragment's cosine similarity (-1..1) of SigLIP image embeddings to the reference fragment. That's visual
-    likeness, not suitability. Scores bunch between about 0.9 and 1.0, so compare them with each other, not
+    likeness of the whole window, so it follows the landscape (terrain, land cover, field patterns), not one
+    feature: a solar plant reference finds land like the plant's surroundings, not other solar plants. It
+    says nothing about suitability. Scores bunch between about 0.9 and 1.0, so compare them with each other, not
     with a fixed bar. About 8% of Colorado's cells have no usable embeddings and are never returned.
     top_k: how many cells to keep, 1-50. The new set carries the scores, so rank_cells can use a similarity
     term on it and on any set filtered from it.
     """
     parent = cell_set(ctx, q.cell_set_id)
     store = ctx.deps.store
-    if q.reference_site is not None:
-        raise ModelRetry("No reference sites are loaded yet; give reference_cell or reference_point instead.")
     try:
         emb = store.embeddings()
-        if q.reference_cell is not None:
+        if q.reference_site is not None:
+            row, reference = store.site_reference_row(q.reference_site)
+        elif q.reference_cell is not None:
             row, reference = store.cell_reference_row(q.reference_cell), q.reference_cell
         else:
             lon, lat = q.reference_point

@@ -265,11 +265,32 @@ def embeddings_table(cells: list[dict[str, Any]]) -> pa.Table:
     return pa.Table.from_pylist(sorted(rows, key=lambda r: r["fragment_id"]), schema=siglip_schema(EMBED_DIM))
 
 
+# One synthetic reference site, on a Lincoln County fragment.
+REFERENCE_SITES = [
+    {
+        "name": "Fixture Solar One",
+        "county": "Lincoln",
+        "lat": 39.212,
+        "lon": -103.692,
+        "in_service_year": 2015,
+        "capacity_mw_ac": 50.0,
+        "area_km2": 1.0,
+        "uspvdb_case_id": None,
+        "eia_plant_id": None,
+        "fragment_id": "436U_894L:0:342",
+        "cell_id": "436U_894L",
+        "imagery_date": "2020-02-11",
+        "km_from_fragment_center": 0.3,
+    }
+]
+
+
 def build(out_dir: Path = STORE_DIR) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     cells = fixture_cells()
     pq.write_table(cells_table(cells), out_dir / "cells.parquet", compression="zstd")
     pq.write_table(embeddings_table(cells), out_dir / "embeddings.parquet", compression="zstd")
+    (out_dir / "reference_sites.json").write_text(json.dumps(REFERENCE_SITES, indent=1) + "\n")
     regions = build_regions(cells, PRESETS)
     (out_dir / "regions.json").write_text(json.dumps(regions, indent=1) + "\n")
     manifest = {"synthetic": True, "built_by": "api/tests/fixtures/build_fixture_store.py", "cells": len(cells)}

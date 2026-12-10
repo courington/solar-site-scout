@@ -524,7 +524,22 @@ async def test_unknown_reference_cell_is_an_error_the_model_can_fix(deps: ScoutD
         await similar(deps, cell_set_id=area.cell_set_id, reference_cell="999U_999L")
 
 
-async def test_reference_sites_are_not_loaded_yet(deps: ScoutDeps) -> None:
+async def test_reference_site_searches_from_its_fragment(deps: ScoutDeps) -> None:
     area = await resolve(deps, kind="colorado")
-    with pytest.raises(ModelRetry, match="reference_cell or reference_point"):
+    result = await similar(deps, cell_set_id=area.cell_set_id, reference_site="Fixture Solar One", top_k=3)
+    assert result.reference == "Fixture Solar One"
+    assert result.reference_fragment_id == "436U_894L:0:342"
+    assert result.cells[0].cell_id == "436U_894L"
+    assert deps.sets.get(result.cell_set_id).similarity_reference == "Fixture Solar One"
+
+
+async def test_reference_site_names_ignore_case(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await similar(deps, cell_set_id=area.cell_set_id, reference_site="fixture solar one", top_k=1)
+    assert result.reference == "Fixture Solar One"
+
+
+async def test_unknown_reference_site_lists_the_known_ones(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    with pytest.raises(ModelRetry, match="Fixture Solar One"):
         await similar(deps, cell_set_id=area.cell_set_id, reference_site="Comanche Solar")

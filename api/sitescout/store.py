@@ -272,6 +272,26 @@ class Store:
             )
         return self._embeddings
 
+    def reference_site(self, name: str) -> dict[str, Any]:
+        """A reference solar plant from reference_sites.json, by name (case-insensitive)."""
+        path = self.data_dir / "reference_sites.json"
+        sites = json.loads(path.read_text()) if path.exists() else []
+        for site in sites:
+            if site["name"].casefold() == name.strip().casefold():
+                return site
+        known = "; ".join(s["name"] for s in sites) or "none in this store"
+        raise StoreError(
+            f"No reference site named {name!r}. Known sites: {known}. Or use reference_cell or reference_point."
+        )
+
+    def site_reference_row(self, name: str) -> tuple[int, str]:
+        """(row of a reference site's fragment, the site's name as stored)."""
+        site = self.reference_site(name)
+        row = self.embeddings().row_of.get(site["fragment_id"])
+        if row is None:
+            raise StoreError(f"Reference site {site['name']}'s fragment has no embedding; use another reference.")
+        return row, site["name"]
+
     def cell_reference_row(self, cell_id: str) -> int:
         """The row of a cell's most central fragment (ties go to the first fragment_id)."""
         lat, lon = self.cell_center(cell_id)

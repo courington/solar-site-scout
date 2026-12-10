@@ -292,13 +292,15 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Extraction step 6. Find a public source of Colorado utility-scale solar plant coordinates and in-service years (EIA-860 likely), and check its license and format. Build `reference_sites.json` with about 10 plants, each with its containing fragment and whether the fragment imagery postdates the plant. Wire `reference_site` into `find_similar`. Answers Open Question 8.
 
 **Acceptance criteria:**
-- [ ] Source, license and access date recorded in the spec
-- [ ] Every kept reference's fragment imagery postdates its in-service year; failures are dropped and listed
-- [ ] `find_similar` with a site name works on the fixture store
+- [x] Source, license and access date recorded in the spec
+- [x] Every kept reference's fragment imagery postdates its in-service year; failures are dropped and listed
+  - 4 kept, 14 dropped with reasons in `data/work/reference_sites.source.json` and SPEC.md Open Question 8. Similarity from the 4 kept sites finds landscapes like their surroundings, not other plants (0 of 36 top matches).
+- [x] `find_similar` with a site name works on the fixture store
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_tools.py`
-- [ ] Manual check: each kept fragment's thumbnail visibly shows panels (feeds Manual check 3)
+- [x] Tests pass: `cd api && uv run pytest tests/test_tools.py`
+- [x] Manual check: each kept fragment's thumbnail visibly shows panels (feeds Manual check 3)
+  - First pass by Claude on the true-color contact sheet, recorded in `VISUAL_CHECK`; the owner confirmed the 4 picks on 2026-12-10. Manual check 3 still checks the top 5 matches per site.
 
 **Dependencies:** Task 11 (the research part can start any time after Task 1)
 
