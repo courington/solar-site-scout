@@ -93,12 +93,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Write `terrain.py` (Horn's 3 × 3 slope and aspect, the per-cell statistics in Definitions, nodata handling) and `geo.py` (haversine, bbox helpers, point-in-region). Both are pure: no I/O, no dataset knowledge. Tests use synthetic planes and cones.
 
 **Acceptance criteria:**
-- [ ] A plane tilted 10° gives `slope_mean_deg` 10 ± 0.2 and aspect within 1° of its facing; a flat plane gives `flat_fraction` 1.0
-- [ ] Nodata (−32767) pixels are excluded and lower `valid_fraction`; Horn matches a hand-computed 3 × 3 example
-- [ ] Denver to Colorado Springs city-center haversine is 101.7 ± 0.5 km
+- [x] A plane tilted 10° gives `slope_mean_deg` 10 ± 0.2 and aspect within 1° of its facing; a flat plane gives `flat_fraction` 1.0
+- [x] Nodata (−32767) pixels are excluded and lower `valid_fraction`; Horn matches a hand-computed 3 × 3 example
+- [x] Denver to Colorado Springs city-center haversine is 101.7 ± 0.5 km
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_terrain.py tests/test_geo.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_terrain.py tests/test_geo.py`
 
 **Dependencies:** Task 2 (can run alongside Task 3)
 
