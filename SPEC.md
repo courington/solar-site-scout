@@ -180,7 +180,7 @@ All computed in `extract` or in `tools`. The model never computes a number.
 - **Similarity:** cosine similarity between L2-normalized SigLIP embeddings. A cell's score is its best fragment's score against the reference, and the fragment is returned as evidence. A `cell_id` reference uses the cell's most central fragment; a lat/lon reference uses the fragment whose center is nearest, and must be within 2.72 km of it (`FRAGMENT_REACH_KM`, half a window's diagonal). Scores bunch between about 0.9 and 1.0 (the median best match from another cell is 0.97), so they rank cells against each other and mean nothing on their own. A set from `find_similar` carries each cell's score and fragment, and sets filtered from it keep them. SigLIP embeds the whole 3.84 km window, so similarity follows the landscape, not one feature: from each of the 4 reference plants, none of the next 9 matches holds a USPVDB plant (Task 12). The agent words a site search as "land like the area around `<site>`", never "land with solar panels".
 - **Distance between cells:** haversine between cell centers, in km.
 - **In a bounding box:** a cell is in a box when its center is. A box edge on one of Colorado's bounds reaches `STATE_LINE_TOLERANCE_DEG` (0.01°) past it, because six border cells have centers just north of 41° N (Task 5), outside the `Lat` type. Owner decision, 2026-12-10.
-- **Rank score** (deterministic, in `rank_cells`): a weighted sum of normalized terms the agent picks from a fixed list (`flatness`, `low_vegetation`, `near_development`, `south_facing`, `similarity`), each scaled 0–1 across the cells being ranked, with weights the agent sets (0–1, at least one non-zero). Ties break on `cell_id`. The score is shown with its terms, never as a probability. The `similarity` term needs a set that came out of `find_similar` (directly or through later filters); on any other set, `rank_cells` returns an error the agent can read.
+- **Rank score** (deterministic, in `rank_cells`; pure code in `ranking.py`): the weighted mean (Σ weight × term ÷ Σ weight, so 0–1) of terms the agent picks from a fixed list, with weights the agent sets (0–1, at least one non-zero). Each term reads one field and is scaled min–max across the cells being ranked: `flatness` from `flat_fraction`, `low_vegetation` from `dense_veg_fraction` (lower is better), `near_development` from `dev_distance_km` (lower is better), `south_facing` from `south_fraction`, `similarity` from the `find_similar` score. A cell missing the field scores 0 on that term; when every cell has the same value, all score 1. Only terms with a weight above 0 are returned. Scores and terms are rounded to 4 decimals, and equal scores go in `cell_id` order. After filters the cells are already alike, so scores bunch near 1: Task 13's eastern Colorado run (terrain, vegetation and 10 km filters, 362 cells) put its top 10 between 0.977 and 0.999. The score is shown with its terms, never as a probability. The `similarity` term needs a set that came out of `find_similar` (directly or through later filters); on any other set, `rank_cells` returns an error the agent can read.
 
 Every threshold above lives in `api/sitescout/thresholds.py` with a comment citing where it came from. Changing one is a spec change.
 
@@ -297,17 +297,18 @@ class DistanceResult(BaseModel):
 class CellIds(BaseModel):
     cell_ids: list[CellId] = Field(min_length=1, max_length=10)
 
+# A value is None where the cell has no data for it (the cell's terrain or VIIRS patch was unusable).
 class TerrainEvidence(BaseModel):
-    slope_mean_deg: float
-    slope_p90_deg: float
-    flat_fraction: float
-    south_fraction: float
-    elevation_mean_m: float
+    slope_mean_deg: float | None
+    slope_p90_deg: float | None
+    flat_fraction: float | None
+    south_fraction: float | None
+    elevation_mean_m: float | None
 
 class DevelopmentEvidence(BaseModel):
-    dev_distance_km: float
-    radiance_mean: float               # nW/cm²/sr, VIIRS annual median for viirs_year
-    lit_fraction: float
+    dev_distance_km: float | None
+    radiance_mean: float | None        # nW/cm²/sr, VIIRS annual median for viirs_year
+    lit_fraction: float | None
     viirs_year: int                    # 2016–2023; each cell has one year (Task 1)
 
 class VegetationEvidence(BaseModel):

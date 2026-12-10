@@ -12,6 +12,19 @@ from sitescout.thresholds import CO_MAX_LAT, CO_MAX_LON, CO_MIN_LAT, CO_MIN_LON
 
 CellId = Annotated[str, Field(pattern=r"^\d+[UD]_\d+[LR]$")]  # normalized form; confirmed in Task 1
 Season = Literal["winter", "spring", "summer", "autumn"]  # meteorological: Dec-Feb is winter
+SEASON_OF_MONTH: dict[int, Season] = {
+    **dict.fromkeys((12, 1, 2), "winter"),
+    **dict.fromkeys((3, 4, 5), "spring"),
+    **dict.fromkeys((6, 7, 8), "summer"),
+    **dict.fromkeys((9, 10, 11), "autumn"),
+}
+
+
+def season_of(iso_date: str) -> Season:
+    """Meteorological season of an ISO date ('YYYY-MM-DD')."""
+    return SEASON_OF_MONTH[int(iso_date[5:7])]
+
+
 Lat = Annotated[float, Field(ge=CO_MIN_LAT, le=CO_MAX_LAT)]  # V1 is Colorado only
 Lon = Annotated[float, Field(ge=CO_MIN_LON, le=CO_MAX_LON)]
 
@@ -109,18 +122,19 @@ class CellIds(BaseModel):
     cell_ids: list[CellId] = Field(min_length=1, max_length=10)
 
 
+# A value is None where the cell has no data for it (the cell's terrain or VIIRS patch was unusable).
 class TerrainEvidence(BaseModel):
-    slope_mean_deg: float
-    slope_p90_deg: float
-    flat_fraction: float
-    south_fraction: float
-    elevation_mean_m: float
+    slope_mean_deg: float | None
+    slope_p90_deg: float | None
+    flat_fraction: float | None
+    south_fraction: float | None
+    elevation_mean_m: float | None
 
 
 class DevelopmentEvidence(BaseModel):
-    dev_distance_km: float
-    radiance_mean: float  # nW/cm²/sr, VIIRS annual median for viirs_year
-    lit_fraction: float
+    dev_distance_km: float | None
+    radiance_mean: float | None  # nW/cm²/sr, VIIRS annual median for viirs_year
+    lit_fraction: float | None
     viirs_year: int  # 2016-2023; each cell has one year (Task 1)
 
 

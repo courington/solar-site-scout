@@ -27,6 +27,29 @@ from sitescout.thresholds import (
     STATE_LINE_TOLERANCE_DEG,
 )
 
+# The cells.parquet columns that make up a cell's evidence (models.CellEvidence) and its rank terms
+EVIDENCE_FIELDS = (
+    "cell_id",
+    "lat",
+    "lon",
+    "county",
+    "slope_mean_deg",
+    "slope_p90_deg",
+    "flat_fraction",
+    "south_fraction",
+    "elevation_mean_m",
+    "dev_distance_km",
+    "radiance_mean",
+    "lit_fraction",
+    "viirs_year",
+    "ndvi_median",
+    "dense_veg_fraction",
+    "clear_fraction",
+    "imagery_date",
+    "imagery_season",
+    "snow_risk",
+)
+
 
 class StoreError(ValueError):
     """A request the store can't answer. The message is written for the model to read and act on."""
@@ -236,6 +259,20 @@ class Store:
         return [r[0] for r in rows if r[2]], sum(1 for r in rows if r[1])
 
     # ------------------------------------------------------------ single cells
+
+    def cell_rows(self, cell_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Each known cell's evidence fields by cell_id; unknown ids are left out."""
+        if not cell_ids:
+            return {}
+        cur = self._con.cursor().execute(
+            f"select {', '.join(EVIDENCE_FIELDS)} from cells where cell_id in (select unnest(?)) order by cell_id",
+            [list(cell_ids)],
+        )
+        return {r[0]: dict(zip(EVIDENCE_FIELDS, r, strict=True)) for r in cur.fetchall()}
+
+    def fragment_imagery_date(self, fragment_id: str) -> str:
+        emb = self.embeddings()
+        return str(emb.imagery_dates[emb.row_of[fragment_id]])
 
     def cell_center(self, cell_id: str) -> tuple[float, float]:
         """(lat, lon) of a cell's center."""

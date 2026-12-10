@@ -26,6 +26,7 @@ import pyarrow.parquet as pq
 
 from extract.parts import combine_parts, pending, write_part
 from extract.sources import REVISIONS, hf_file, read_rows, shard_from_url, with_retries, work_dir
+from sitescout.models import SEASON_OF_MONTH
 from sitescout.thresholds import (
     DENSE_VEG_NDVI,
     MIN_CLEAR_FRACTION,
@@ -37,8 +38,7 @@ from sitescout.thresholds import (
 
 S2 = "Major-TOM/Core-S2L2A"
 HIST_BINS = 200  # NDVI -1..1 in steps of 0.01
-SEASONS = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring"}
-SEASONS |= {6: "summer", 7: "summer", 8: "summer", 9: "autumn", 10: "autumn", 11: "autumn"}
+SEASONS = SEASON_OF_MONTH
 assert all(SEASONS[m] == "winter" for m in WINTER_MONTHS)
 
 RAW_SCHEMA = pa.schema(
