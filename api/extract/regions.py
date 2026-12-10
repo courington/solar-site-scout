@@ -27,7 +27,7 @@ class Preset:
             raise ValueError(f"preset {self.name!r} needs at least one county")
 
 
-# Source: project choice (Task 5), pending owner review. The 16 counties usually called the Eastern Plains,
+# Source: project choice (Task 5), approved by the owner 2026-12-10. The 16 counties usually called the Eastern Plains,
 # plus Weld, Pueblo and Las Animas, whose land is mostly plains east of the Front Range urban corridor.
 # Leaves out the metro counties (Adams, Arapahoe, Boulder, Denver, Douglas, El Paso, Larimer).
 EASTERN_COLORADO = (
@@ -35,11 +35,11 @@ EASTERN_COLORADO = (
     "Morgan", "Otero", "Phillips", "Prowers", "Pueblo", "Sedgwick", "Washington", "Weld", "Yuma",
 )  # fmt: skip
 
-# Source: project choice (Task 5), pending owner review. The five counties on the valley floor.
+# Source: project choice (Task 5), approved by the owner 2026-12-10. The five counties on the valley floor.
 # Mineral is left out: it is almost all mountains and national forest.
 SAN_LUIS_VALLEY = ("Alamosa", "Conejos", "Costilla", "Rio Grande", "Saguache")
 
-# Source: project choice (Task 5), pending owner review. Counties wholly or mostly in the Colorado River
+# Source: project choice (Task 5), approved by the owner 2026-12-10. Counties wholly or mostly in the Colorado River
 # basin, west of the Continental Divide.
 # Jackson (North Park) drains to the North Platte, so it is left out despite often being grouped with the Slope.
 WESTERN_SLOPE = (
