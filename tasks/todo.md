@@ -34,9 +34,9 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Checkpoint 1: Probe review (stop for the owner)
 - [x] Open Questions 1–6 answered with sources (Open Question 3 stays open: the cards don't settle it)
-- [ ] Plan confirmed or revised: id join, row lookup and sizes all workable
-- [ ] Decision 3 kept, or the vegetation fallback taken (Task 10 then shrinks to the `not_evaluated` wording)
-- [ ] Owner decides whether the recorded fixtures may be committed (Open Question 3)
+- [x] Plan confirmed: id join, row lookup and sizes all workable; four spec changes accepted (2026-12-09)
+- [x] Decision 3 kept (11 GB, resumable); no vegetation fallback
+- [ ] Open Question 3: recorded fixtures stay git-ignored; owner to decide when to ask the Major TOM maintainers (by Checkpoint 4 at the latest)
 
 ---
 
@@ -72,7 +72,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Put the spec's models in `api/sitescout/models.py` exactly as specified (with any `CellId` correction from Task 1). Create `thresholds.py` with `FLAT_MAX_DEG`, `DENSE_VEG_NDVI`, a placeholder `LIT_MIN_RADIANCE` marked as uncalibrated, and the per-query caps, each with a comment citing its source.
 
 **Acceptance criteria:**
-- [ ] Every model in the spec's Agent and Tools section exists with the same fields and limits
+- [ ] Every model in the spec's Agent and Tools section exists with the same fields and limits, including `viirs_year` and `Season` from Checkpoint 1
 - [ ] Validators reject: two references or none, a distance with no target, all-zero rank weights, coordinates outside Colorado
 - [ ] Every threshold has a source comment; uncalibrated ones say so
 
@@ -120,12 +120,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Task 5: Extract Colorado's cells and build `regions.json`
 
-**Description:** Write extraction step 1. Read the VIIRS index at a pinned revision, keep Colorado's cells, and normalize ids. Write `data/work/cells.parquet` (id, center, footprint, county). Build `data/regions.json` from counties (from `admin:district` or Census outlines, per Open Question 6) plus the presets "eastern Colorado", "San Luis Valley" and "Western Slope". Each preset records the rule that built it.
+**Description:** Write extraction step 1. Read the VIIRS index at the pinned revision, keep the 2,676 cells with `admin:state = 'Colorado'`, and normalize ids by removing `MT10_`. Write `data/work/cells.parquet` (id, center, footprint, county). Take `county` from `admin:district`, except the 6 border cells labeled with Wyoming counties, which get their Colorado county from US Census outlines by point-in-polygon. Build `data/regions.json` from the 63 counties plus the presets "eastern Colorado", "San Luis Valley" and "Western Slope". Each preset records the rule that built it.
 
 **Acceptance criteria:**
-- [ ] Cell count is within 10% of the spec's ~2,700 estimate, or the difference is explained in the spec
-- [ ] All 64 Colorado counties appear in `regions.json`, and every cell belongs to exactly one county
-- [ ] A cell on the state line is assigned by the rule written in the spec
+- [ ] Exactly 2,676 cells, matching the probe
+- [ ] 63 counties in `regions.json` (no Broomfield); every cell belongs to exactly one Colorado county, and the 6 Wyoming-labeled cells are reassigned
+- [ ] Census outlines are fetched at extraction time with their source URL and date in `manifest.json`, not committed
 
 **Verification:**
 - [ ] Tests pass: `cd api && uv run pytest tests/test_extract_cells.py` (on a small saved index sample)
@@ -196,10 +196,10 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Task 8: Extract VIIRS lit blocks and calibrate `LIT_MIN_RADIANCE`
 
-**Description:** Extraction step 3. Read each cell's 2024 VIIRS patch, average it to 1 km blocks, and write the radiance statistics and `data/work/lit_blocks.parquet`. Calibrate `LIT_MIN_RADIANCE` so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland doesn't. Record the value and its evidence (the towns and rangeland cells checked) in `thresholds.py`. Answers Open Question 7 for lighting.
+**Description:** Extraction step 3. Read each cell's VIIRS composite (its one year, 2016–2023, or the later of two) with one range read, average it to 1 km blocks, record `viirs_year`, and write the radiance statistics and `data/work/lit_blocks.parquet`. Calibrate `LIT_MIN_RADIANCE` so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland doesn't. Record the value and its evidence (the towns and rangeland cells checked) in `thresholds.py`. Answers Open Question 7 for lighting.
 
 **Acceptance criteria:**
-- [ ] At least 20 towns over 1,000 people and 20 rangeland points checked; the chosen value gets the stated share right, and the misses are listed
+- [ ] At least 20 towns over 1,000 people and 20 rangeland points checked, spread across composite years; the chosen value gets the stated share right, and the misses are listed
 - [ ] Block averaging is tested on a synthetic patch with a known answer
 - [ ] `lit_blocks.parquet` row count is in the spec's "tens of thousands" range, or the spec is corrected
 
@@ -241,12 +241,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Task 10: Vegetation slice: NDVI, `DENSE_VEG_NDVI` and `filter_vegetation`
 
-**Description:** Extraction step 4. Read B04, B08 and `cloud_mask` per cell, compute NDVI over clear pixels using the reflectance scaling found in Task 1, and write the statistics with `imagery_date` and `clear_fraction`. Calibrate `DENSE_VEG_NDVI` on known forest, irrigated-field and rangeland cells. Add `filter_vegetation`, which drops null-NDVI cells into `dropped_no_data`. If Checkpoint 1 took the fallback, this task instead adds "vegetation" to the agent's `not_evaluated` wording and skips extraction.
+**Description:** Extraction step 4. Choose each cell's product from metadata (lowest `nodata`, then lowest `cloud_cover`); empty products give null vegetation without a read. Read B04, B08 and `cloud_mask`, convert DN with the per-baseline offset rule from Task 1, compute NDVI over clear pixels, and write the statistics with `imagery_date`, `imagery_season` and `clear_fraction`. About 11 GB: resumable, run on Modal or locally overnight. Calibrate `DENSE_VEG_NDVI` on known forest, irrigated-field and rangeland cells. Add `filter_vegetation`, which drops null-NDVI cells into `dropped_no_data` and reports `winter_imagery_cells` in `stats`.
 
 **Acceptance criteria:**
-- [ ] NDVI stays in −1..1 with clouds masked; cells under 0.5 `clear_fraction` have null vegetation
+- [ ] The offset rule is unit-tested per baseline, and NDVI stays in −1..1 on every cell; cells under 0.5 `clear_fraction` or with empty products have null vegetation
 - [ ] `DENSE_VEG_NDVI` is calibrated and recorded with evidence in `thresholds.py`
-- [ ] Cells with snow-season imagery dates are listed for Manual check 1
+- [ ] `imagery_season` is set on every cell, and winter cells are listed for Manual check 1
 
 **Verification:**
 - [ ] Tests pass: `cd api && uv run pytest tests/test_extract_s2.py tests/test_tools.py`
