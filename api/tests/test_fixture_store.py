@@ -10,7 +10,8 @@ from tests.fixtures.build_fixture_store import STORE_DIR, build
 
 def test_committed_store_matches_the_builder(tmp_path: Path) -> None:
     build(tmp_path)
-    assert pq.read_table(tmp_path / "cells.parquet").equals(pq.read_table(STORE_DIR / "cells.parquet"))
+    for name in ("cells.parquet", "embeddings.parquet"):
+        assert pq.read_table(tmp_path / name).equals(pq.read_table(STORE_DIR / name)), name
     for name in ("regions.json", "manifest.json"):
         assert json.loads((tmp_path / name).read_text()) == json.loads((STORE_DIR / name).read_text()), name
 

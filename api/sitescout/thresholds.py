@@ -95,6 +95,17 @@ SNOW_RISK_MIN_ELEVATION_M = 2700.0
 # Source: as SNOW_RISK_MIN_ELEVATION_M (the months that carry snow risk at elevation).
 SNOW_SEASON_MONTHS = (11, 12, 1, 2, 3, 4, 5)
 
+# ---------------------------------------------------------------- similarity
+
+# Source: Task 11 extraction. In Core-S2RGB-SigLIP, 1,724 Colorado fragments in 197 cells hold one identical
+# vector and 245 in 33 cells another (mostly empty products), whatever each cell's imagery shows; 189 cells have
+# all 9 windows on the first. No two places give identical embeddings, so a vector found in this many cells
+# carries no information and would score 1.0 against any reference holding it: those fragments are dropped.
+SHARED_VECTOR_MIN_CELLS = 3
+# Source: Core-S2RGB-SigLIP window geometry (384 px at 10 m: half its diagonal is 2.72 km). A reference point
+# farther than this from every fragment center isn't inside any window, so find_similar refuses it.
+FRAGMENT_REACH_KM = 2.72
+
 # ---------------------------------------------------------------- agent and answers
 
 # Source: SPEC.md Agent and Tools (rank_cells and describe_cells cap at 10 cells).

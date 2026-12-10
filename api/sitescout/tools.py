@@ -7,6 +7,7 @@ This module never imports agent.py, so the tools can be tested on their own.
 
 from dataclasses import dataclass, field
 
+import numpy as np
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
@@ -17,9 +18,13 @@ from sitescout.models import (
     DevelopmentFilter,
     DistanceQuery,
     DistanceResult,
+    SimilarCell,
+    SimilarityQuery,
+    SimilarityResult,
     TerrainFilter,
     VegetationFilter,
 )
+from sitescout.similarity import top_k_cells
 from sitescout.store import CellSet, CellSets, Store, StoreError
 
 
@@ -174,3 +179,57 @@ async def measure_distance(ctx: RunContext[ScoutDeps], q: DistanceQuery) -> Dist
     except StoreError as e:
         raise ModelRetry(str(e)) from None
     return DistanceResult(from_cell=q.from_cell, to=to, distance_km=round(haversine_km(lat1, lon1, lat2, lon2), 2))
+
+
+@scout_tools.tool
+async def find_similar(ctx: RunContext[ScoutDeps], q: SimilarityQuery) -> SimilarityResult:
+    """Find the cells in a set whose Sentinel-2 imagery looks most like a reference; returns a new cell set.
+
+    Give exactly one reference: reference_cell (a cell_id), or reference_point ((lon, lat) in degrees, inside
+    one of Colorado's cells). Each cell is about 9 overlapping 3.8 km image fragments; a cell scores its best
+    fragment's cosine similarity (-1..1) of SigLIP image embeddings to the reference fragment. That's visual
+    likeness, not suitability. Scores bunch between about 0.9 and 1.0, so compare them with each other, not
+    with a fixed bar. About 8% of Colorado's cells have no usable embeddings and are never returned.
+    top_k: how many cells to keep, 1-50. The new set carries the scores, so rank_cells can use a similarity
+    term on it and on any set filtered from it.
+    """
+    parent = cell_set(ctx, q.cell_set_id)
+    store = ctx.deps.store
+    if q.reference_site is not None:
+        raise ModelRetry("No reference sites are loaded yet; give reference_cell or reference_point instead.")
+    try:
+        emb = store.embeddings()
+        if q.reference_cell is not None:
+            row, reference = store.cell_reference_row(q.reference_cell), q.reference_cell
+        else:
+            lon, lat = q.reference_point
+            row, reference = store.point_reference_row(lat, lon), f"{lat:.4f}, {lon:.4f}"
+    except StoreError as e:
+        raise ModelRetry(str(e)) from None
+
+    allowed = set(parent.cell_ids)
+    best = top_k_cells(emb.matrix, emb.matrix[row], emb.cell_ids, allowed=allowed, k=q.top_k)
+    cells = [
+        SimilarCell(
+            cell_id=cell,
+            score=round(score, 4),
+            fragment_id=str(emb.fragment_ids[r]),
+            fragment_imagery_date=str(emb.imagery_dates[r]),
+        )
+        for cell, r, score in best
+    ]
+    s = ctx.deps.sets.add(
+        [c.cell_id for c in cells],
+        parent_id=parent.cell_set_id,
+        applied=f"top {q.top_k} by similarity to {reference}",
+        similarity={c.cell_id: (c.score, c.fragment_id) for c in cells},
+        similarity_reference=reference,
+    )
+    return SimilarityResult(
+        cell_set_id=s.cell_set_id,
+        reference=reference,
+        reference_fragment_id=str(emb.fragment_ids[row]),
+        reference_imagery_date=str(emb.imagery_dates[row]),
+        searched=int(np.isin(emb.cell_ids, list(allowed)).sum()),
+        cells=cells,
+    )
