@@ -70,3 +70,13 @@ def point_in_polygon(lon: float, lat: float, polygon: Polygon) -> bool:
 def point_in_multipolygon(lon: float, lat: float, polygons: Sequence[Polygon]) -> bool:
     """True if the point is inside any of the polygons."""
     return any(point_in_polygon(lon, lat, p) for p in polygons)
+
+
+def nearest_km(lats: np.ndarray, lons: np.ndarray, target_lats: np.ndarray, target_lons: np.ndarray) -> np.ndarray:
+    """For each point, the haversine distance in km to the nearest target; NaN when there are no targets."""
+    out = np.full(len(lats), np.nan)
+    if len(target_lats) == 0:
+        return out
+    for i, (lat, lon) in enumerate(zip(lats, lons, strict=True)):
+        out[i] = haversine_km(float(lat), float(lon), target_lats, target_lons).min()
+    return out

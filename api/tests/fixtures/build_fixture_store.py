@@ -40,6 +40,14 @@ TERRAIN: dict[str, list[tuple[float, float, float] | None]] = {
     "Mesa": [(22.0, 0.10, 0.35), (18.0, 0.15, 0.30), (9.0, 0.40, 0.25), (6.0, 0.55, 0.22), (4.8, 0.59, 0.18)],
     "Weld": [(4.0, 0.70, 0.10), (3.0, 0.88, 0.06), None, (2.5, 0.92, 0.04), (7.5, 0.50, 0.15)],
 }
+# Distance from each cell's center to the nearest lit block, km, west to east; None = no development data.
+# Mesa's row puts cells just under, on and just over 10 km; Mesa's west-most cell has no data.
+DEV_DISTANCE_KM: dict[str, list[float | None]] = {
+    "Alamosa": [30.0, 15.0, 6.0, 2.0, 0.9],
+    "Lincoln": [12.0, 8.5, 3.2, 0.8, 25.0],
+    "Mesa": [None, 22.0, 9.9, 10.0, 10.1],
+    "Weld": [0.6, 1.5, 4.0, 10.0, 18.0],
+}
 ELEVATION_M = {"Alamosa": 2300.0, "Lincoln": 1650.0, "Mesa": 1900.0, "Weld": 1500.0}
 
 
@@ -64,6 +72,26 @@ def terrain_columns(county: str, i: int) -> dict[str, Any]:
         "elevation_mean_m": ELEVATION_M[county] + 10 * i,
         "valid_fraction": 1.0,
         "terrain_note": None,
+    }
+
+
+def development_columns(county: str, i: int) -> dict[str, Any]:
+    km = DEV_DISTANCE_KM[county][i]
+    if km is None:
+        return {
+            "radiance_mean": None,
+            "radiance_p95": None,
+            "lit_fraction": None,
+            "dev_distance_km": None,
+            "viirs_note": "unreadable GeoTIFF: fixture",
+        }
+    lit_fraction = 0.2 if km < 1.0 else 0.0  # only cells with a lit block of their own are under 1 km
+    return {
+        "radiance_mean": round(0.3 + 10 * lit_fraction, 2),
+        "radiance_p95": round(0.4 + 40 * lit_fraction, 2),
+        "lit_fraction": lit_fraction,
+        "dev_distance_km": km,
+        "viirs_note": None,
     }
 
 
@@ -97,6 +125,7 @@ def fixture_cells() -> list[dict[str, Any]]:
                     "viirs_year": 2020,
                 }
                 | terrain_columns(county, i)
+                | development_columns(county, i)
             )
     return sorted(cells, key=lambda c: c["cell_id"])
 
@@ -119,6 +148,11 @@ def cells_table(cells: list[dict[str, Any]]) -> pa.Table:
             ("elevation_mean_m", pa.float64()),
             ("valid_fraction", pa.float64()),
             ("terrain_note", pa.string()),
+            ("radiance_mean", pa.float64()),
+            ("radiance_p95", pa.float64()),
+            ("lit_fraction", pa.float64()),
+            ("dev_distance_km", pa.float64()),
+            ("viirs_note", pa.string()),
         ]
     )
     return pa.Table.from_pylist(cells, schema=schema)

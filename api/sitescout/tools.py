@@ -10,7 +10,15 @@ from dataclasses import dataclass, field
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
-from sitescout.models import AreaQuery, CellSetSummary, TerrainFilter
+from sitescout.geo import haversine_km
+from sitescout.models import (
+    AreaQuery,
+    CellSetSummary,
+    DevelopmentFilter,
+    DistanceQuery,
+    DistanceResult,
+    TerrainFilter,
+)
 from sitescout.store import CellSet, CellSets, Store, StoreError
 
 
@@ -99,3 +107,46 @@ async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSe
     s = ctx.deps.sets.add(kept, parent_id=parent.cell_set_id, applied=applied)
     stats = ctx.deps.store.field_stats(s.cell_ids, ("slope_p90_deg", "flat_fraction"))
     return summarize(s, stats, dropped_no_data=no_data)
+
+
+@scout_tools.tool
+async def filter_development(ctx: RunContext[ScoutDeps], f: DevelopmentFilter) -> CellSetSummary:
+    """Keep the cells in a set by their distance to development; returns a new cell set.
+
+    Distance to development (dev_distance_km) is from a cell's center to the nearest lit 1 km block of VIIRS
+    nighttime light, a proxy for towns, roads and industry, not for grid capacity. max_distance_km: keep cells
+    at or under this many km. min_distance_km: optionally keep only cells at least this far (default 0).
+    Cells without nighttime-light data are dropped and counted in dropped_no_data.
+    """
+    if f.min_distance_km > f.max_distance_km:
+        raise ModelRetry(
+            f"min_distance_km ({f.min_distance_km}) is above max_distance_km ({f.max_distance_km}); "
+            "give a min at or under the max."
+        )
+    parent = cell_set(ctx, f.cell_set_id)
+    kept, no_data = ctx.deps.store.filter_development(parent.cell_ids, f.max_distance_km, f.min_distance_km)
+    applied = f"dev_distance_km <= {f.max_distance_km}"
+    if f.min_distance_km > 0:
+        applied += f" and dev_distance_km >= {f.min_distance_km}"
+    s = ctx.deps.sets.add(kept, parent_id=parent.cell_set_id, applied=applied)
+    return summarize(s, ctx.deps.store.field_stats(s.cell_ids, ("dev_distance_km",)), dropped_no_data=no_data)
+
+
+@scout_tools.tool
+async def measure_distance(ctx: RunContext[ScoutDeps], q: DistanceQuery) -> DistanceResult:
+    """Great-circle distance in km from a cell's center to another cell's center or to a lat/lon point.
+
+    to_point is (lon, lat) in degrees, inside Colorado.
+    """
+    store = ctx.deps.store
+    try:
+        lat1, lon1 = store.cell_center(q.from_cell)
+        if q.to_cell is not None:
+            lat2, lon2 = store.cell_center(q.to_cell)
+            to = q.to_cell
+        else:
+            lon2, lat2 = q.to_point
+            to = f"{lat2:.4f}, {lon2:.4f}"
+    except StoreError as e:
+        raise ModelRetry(str(e)) from None
+    return DistanceResult(from_cell=q.from_cell, to=to, distance_km=round(haversine_km(lat1, lon1, lat2, lon2), 2))
