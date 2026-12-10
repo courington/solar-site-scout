@@ -72,12 +72,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Put the spec's models in `api/sitescout/models.py` exactly as specified (with any `CellId` correction from Task 1). Create `thresholds.py` with `FLAT_MAX_DEG`, `DENSE_VEG_NDVI`, a placeholder `LIT_MIN_RADIANCE` marked as uncalibrated, and the per-query caps, each with a comment citing its source.
 
 **Acceptance criteria:**
-- [ ] Every model in the spec's Agent and Tools section exists with the same fields and limits, including `viirs_year` and `Season` from Checkpoint 1
-- [ ] Validators reject: two references or none, a distance with no target, all-zero rank weights, coordinates outside Colorado
-- [ ] Every threshold has a source comment; uncalibrated ones say so
+- [x] Every model in the spec's Agent and Tools section exists with the same fields and limits, including `viirs_year` and `Season` from Checkpoint 1
+- [x] Validators reject: two references or none, a distance with no target, all-zero rank weights, coordinates outside Colorado
+- [x] Every threshold has a source comment; uncalibrated ones say so
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_models.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_models.py`
 
 **Dependencies:** Task 2
 
