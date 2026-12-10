@@ -16,6 +16,8 @@ from typing import Any
 
 import duckdb
 
+from sitescout.thresholds import CO_MAX_LAT, CO_MAX_LON, CO_MIN_LAT, CO_MIN_LON, STATE_LINE_TOLERANCE_DEG
+
 
 class StoreError(ValueError):
     """A request the store can't answer. The message is written for the model to read and act on."""
@@ -104,7 +106,16 @@ class Store:
         return [r[0] for r in self._query("select cell_id from cells order by cell_id")]
 
     def bbox_cell_ids(self, min_lon: float, min_lat: float, max_lon: float, max_lat: float) -> list[str]:
-        """Cells whose center is inside the box or on its edge."""
+        """Cells whose center is inside the box or on its edge.
+
+        An edge on one of Colorado's bounds reaches STATE_LINE_TOLERANCE_DEG past it, so a box up to the
+        state line keeps the border cells whose centers sit just outside it.
+        """
+        tol = STATE_LINE_TOLERANCE_DEG
+        min_lon = min_lon - tol if min_lon <= CO_MIN_LON else min_lon
+        max_lon = max_lon + tol if max_lon >= CO_MAX_LON else max_lon
+        min_lat = min_lat - tol if min_lat <= CO_MIN_LAT else min_lat
+        max_lat = max_lat + tol if max_lat >= CO_MAX_LAT else max_lat
         return [
             r[0]
             for r in self._query(

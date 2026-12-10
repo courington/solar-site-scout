@@ -61,3 +61,8 @@ def test_per_query_caps_match_spec() -> None:
 def test_colorado_bounds() -> None:
     assert (thresholds.CO_MIN_LAT, thresholds.CO_MAX_LAT) == (37.0, 41.0)
     assert (thresholds.CO_MIN_LON, thresholds.CO_MAX_LON) == (-109.05, -102.05)
+
+
+def test_state_line_tolerance_reaches_the_border_cells() -> None:
+    # The six cells labeled with Wyoming counties have centers up to 0.0046 deg north of 41 N (Task 5).
+    assert 0.0046 < thresholds.STATE_LINE_TOLERANCE_DEG <= 0.01

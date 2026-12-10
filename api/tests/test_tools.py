@@ -182,3 +182,39 @@ async def test_model_reads_the_error_and_recovers(store: Store) -> None:
     assert "No region or county named 'Est CO'" in replies[0]
     assert "Traceback" not in replies[0]
     assert list(deps.sets.get("s1").cell_ids) == WELD  # the failed call made no set; the second made s1
+
+
+# ---------------------------------------------------------------- boxes that reach the state line
+
+
+@pytest.fixture
+def border_store(tmp_path) -> Store:
+    """Two cells near the Wyoming line: one with its center just north of 41 N, as six real cells have."""
+    import json
+
+    import pyarrow.parquet as pq
+
+    from extract.regions import build_regions
+    from tests.fixtures.build_fixture_store import cells_table, fixture_cells
+
+    cells = fixture_cells()[:2]
+    cells[0] |= {"cell_id": "456U_878L", "lat": 41.0028, "lon": -104.3604, "county": "Weld"}
+    cells[1] |= {"cell_id": "455U_878L", "lat": 40.9100, "lon": -104.3604, "county": "Weld"}
+    pq.write_table(cells_table(cells), tmp_path / "cells.parquet")
+    (tmp_path / "regions.json").write_text(json.dumps(build_regions(cells, ())))
+    return Store(tmp_path)
+
+
+async def test_box_reaching_the_state_line_takes_cells_centered_just_north_of_it(border_store: Store) -> None:
+    deps = ScoutDeps(store=border_store)
+    box = BBox(min_lon=-104.5, min_lat=40.8, max_lon=-104.2, max_lat=41.0)
+    summary = await resolve(deps, kind="bbox", bbox=box)
+    assert list(deps.sets.get(summary.cell_set_id).cell_ids) == ["455U_878L", "456U_878L"]
+    assert "41.0" in summary.applied
+
+
+async def test_box_short_of_the_state_line_is_not_stretched(border_store: Store) -> None:
+    deps = ScoutDeps(store=border_store)
+    box = BBox(min_lon=-104.5, min_lat=40.8, max_lon=-104.2, max_lat=40.999)
+    summary = await resolve(deps, kind="bbox", bbox=box)
+    assert list(deps.sets.get(summary.cell_set_id).cell_ids) == ["455U_878L"]

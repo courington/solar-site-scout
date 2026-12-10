@@ -176,6 +176,7 @@ All computed in `extract` or in `tools`. The model never computes a number.
 - **"Unforested":** `dense_veg_fraction ≤ 0.2`. NDVI can't separate forest from irrigated cropland or a green pasture, so the agent words this as "little dense vegetation," never "no forest."
 - **Similarity:** cosine similarity between L2-normalized SigLIP embeddings. A cell's score is its best fragment's score against the reference, and the fragment is returned as evidence.
 - **Distance between cells:** haversine between cell centers, in km.
+- **In a bounding box:** a cell is in a box when its center is. A box edge on one of Colorado's bounds reaches `STATE_LINE_TOLERANCE_DEG` (0.01°) past it, because six border cells have centers just north of 41° N (Task 5), outside the `Lat` type. Owner decision, 2026-12-10.
 - **Rank score** (deterministic, in `rank_cells`): a weighted sum of normalized terms the agent picks from a fixed list (`flatness`, `low_vegetation`, `near_development`, `south_facing`, `similarity`), each scaled 0–1 across the cells being ranked, with weights the agent sets (0–1, at least one non-zero). Ties break on `cell_id`. The score is shown with its terms, never as a probability. The `similarity` term needs a set that came out of `find_similar` (directly or through later filters); on any other set, `rank_cells` returns an error the agent can read.
 
 Every threshold above lives in `api/sitescout/thresholds.py` with a comment citing where it came from. Changing one is a spec change.

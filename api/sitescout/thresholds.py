@@ -15,6 +15,9 @@ CO_MAX_LAT = 41.0
 CO_MIN_LON = -109.05
 # Source: SPEC.md Extraction step 1.
 CO_MAX_LON = -102.05
+# Source: owner decision 2026-12-10 (Task 6). Six Colorado cells have centers up to 0.0046 deg north of
+# 41 N (Task 5), outside the Lat type; a bbox edge on a Colorado bound reaches this far past it.
+STATE_LINE_TOLERANCE_DEG = 0.01
 
 # ---------------------------------------------------------------- terrain
 
