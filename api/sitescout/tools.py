@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
-from sitescout.models import AreaQuery, CellSetSummary
+from sitescout.models import AreaQuery, CellSetSummary, TerrainFilter
 from sitescout.store import CellSet, CellSets, Store, StoreError
 
 
@@ -78,3 +78,24 @@ async def resolve_area(ctx: RunContext[ScoutDeps], q: AreaQuery) -> CellSetSumma
         raise ModelRetry(str(e)) from None
     s = ctx.deps.sets.add(ids, parent_id=None, applied=applied)
     return summarize(s, store.center_extent(s.cell_ids))
+
+
+@scout_tools.tool
+async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSetSummary:
+    """Keep the cells in a set whose terrain meets the limits; returns a new cell set.
+
+    max_slope_p90_deg: the 90th-percentile slope in degrees must be at or under this (default 5.0, the
+    screening default for "flat"). min_flat_fraction: the share of the cell at or under 5 degrees, 0-1
+    (default 0.6). min_south_fraction: optional share of the cell facing south (aspect 135-225 degrees,
+    slope at least 2 degrees), 0-1. Cells without terrain data are dropped and counted in dropped_no_data.
+    """
+    parent = cell_set(ctx, f.cell_set_id)
+    kept, no_data = ctx.deps.store.filter_terrain(
+        parent.cell_ids, f.max_slope_p90_deg, f.min_flat_fraction, f.min_south_fraction
+    )
+    applied = f"slope_p90_deg <= {f.max_slope_p90_deg} and flat_fraction >= {f.min_flat_fraction}"
+    if f.min_south_fraction is not None:
+        applied += f" and south_fraction >= {f.min_south_fraction}"
+    s = ctx.deps.sets.add(kept, parent_id=parent.cell_set_id, applied=applied)
+    stats = ctx.deps.store.field_stats(s.cell_ids, ("slope_p90_deg", "flat_fraction"))
+    return summarize(s, stats, dropped_no_data=no_data)

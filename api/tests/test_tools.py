@@ -4,6 +4,8 @@ Fixture layout: five cells per county in a west-to-east row at one latitude.
   Alamosa 37.55 N, lon -106.05..-105.57   Lincoln 39.20 N, lon -103.95..-103.47
   Mesa    39.05 N, lon -108.75..-108.27   Weld    40.45 N, lon -104.75..-104.27
 Presets: eastern Colorado = Lincoln + Weld, San Luis Valley = Alamosa, Western Slope = Mesa.
+Terrain values are in build_fixture_store.TERRAIN; cell ids count westward, so a row's west-most cell has the
+largest L number.
 """
 
 from types import SimpleNamespace
@@ -20,9 +22,9 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from sitescout.models import AreaQuery, BBox
+from sitescout.models import AreaQuery, BBox, TerrainFilter
 from sitescout.store import CellSets, Store
-from sitescout.tools import ScoutDeps, cell_set, resolve_area, scout_tools
+from sitescout.tools import ScoutDeps, cell_set, filter_terrain, resolve_area, scout_tools
 from tests.fixtures.build_fixture_store import STORE_DIR
 
 pytestmark = pytest.mark.anyio
@@ -30,6 +32,7 @@ pytestmark = pytest.mark.anyio
 ALAMOSA = ["416U_919L", "416U_920L", "416U_921L", "416U_922L", "416U_923L"]
 LINCOLN = ["436U_892L", "436U_893L", "436U_894L", "436U_895L", "436U_896L"]
 WELD = ["450U_898L", "450U_899L", "450U_900L", "450U_901L", "450U_902L"]
+MESA = ["432U_936L", "432U_937L", "432U_938L", "432U_939L", "432U_940L"]
 
 
 @pytest.fixture(scope="module")
@@ -218,3 +221,70 @@ async def test_box_short_of_the_state_line_is_not_stretched(border_store: Store)
     box = BBox(min_lon=-104.5, min_lat=40.8, max_lon=-104.2, max_lat=40.999)
     summary = await resolve(deps, kind="bbox", bbox=box)
     assert list(deps.sets.get(summary.cell_set_id).cell_ids) == ["455U_878L"]
+
+
+# ---------------------------------------------------------------- filter_terrain
+
+
+async def terrain(deps: ScoutDeps, **f):
+    return await filter_terrain(ctx(deps), TerrainFilter(**f))
+
+
+async def test_flat_default_on_eastern_colorado(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="region", name="eastern Colorado")
+    summary = await terrain(deps, cell_set_id=area.cell_set_id)
+    # Lincoln: all five, including 436U_894L exactly on both limits. Weld: 450U_900L has no terrain data,
+    # 450U_898L is too steep.
+    assert sorted(deps.sets.get(summary.cell_set_id).cell_ids) == [*LINCOLN, "450U_899L", "450U_901L", "450U_902L"]
+    assert summary.count == 8
+    assert summary.dropped_no_data == 1
+    assert summary.parent_id == area.cell_set_id
+    assert summary.applied == "slope_p90_deg <= 5.0 and flat_fraction >= 0.6"
+
+
+async def test_flat_default_on_all_of_colorado(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    summary = await terrain(deps, cell_set_id=area.cell_set_id)
+    assert summary.count == 11  # 3 Alamosa + 5 Lincoln + 3 Weld; Mesa's flattest cell misses by 0.01
+
+
+async def test_filters_chain_through_parent_id(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="region", name="eastern Colorado")
+    flat = await terrain(deps, cell_set_id=area.cell_set_id)
+    south = await terrain(deps, cell_set_id=flat.cell_set_id, min_south_fraction=0.1)
+    assert list(deps.sets.get(south.cell_set_id).cell_ids) == ["436U_893L", "436U_894L", "450U_902L"]
+    assert south.parent_id == flat.cell_set_id
+    assert south.dropped_no_data == 0  # the cell without data was already dropped
+    assert south.applied.endswith("and south_fraction >= 0.1")
+
+
+async def test_custom_limits(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="county", name="Mesa")
+    summary = await terrain(deps, cell_set_id=area.cell_set_id, max_slope_p90_deg=10.0, min_flat_fraction=0.4)
+    assert list(deps.sets.get(summary.cell_set_id).cell_ids) == MESA[:3]
+    assert summary.applied == "slope_p90_deg <= 10.0 and flat_fraction >= 0.4"
+
+
+async def test_stats_describe_the_kept_cells(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="region", name="eastern Colorado")
+    stats = (await terrain(deps, cell_set_id=area.cell_set_id)).stats
+    assert stats == {
+        "slope_p90_deg_min": 2.2,
+        "slope_p90_deg_median": 3.25,
+        "slope_p90_deg_max": 5.0,
+        "flat_fraction_min": 0.6,
+        "flat_fraction_median": pytest.approx(0.89),
+        "flat_fraction_max": 0.97,
+    }
+
+
+async def test_nothing_left_is_a_count_of_zero(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="county", name="Mesa")
+    summary = await terrain(deps, cell_set_id=area.cell_set_id, max_slope_p90_deg=1.0)
+    assert summary.count == 0
+    assert summary.stats == {}
+
+
+async def test_filter_on_an_unknown_set(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry, match="s42"):
+        await terrain(deps, cell_set_id="s42")

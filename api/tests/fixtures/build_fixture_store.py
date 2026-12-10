@@ -31,6 +31,42 @@ CELLS_PER_COUNTY = 5
 STEP_DEG = 0.12  # spacing between neighboring cell centers, about 10 km
 HALF_SIDE_DEG = 0.048  # footprint half-width, about 5 km
 
+# Terrain per county, west to east: (slope_p90_deg, flat_fraction, south_fraction); None = no terrain data.
+# Chosen so the default "flat" filter (p90 <= 5.0, flat >= 0.6) has exact edge cases: Lincoln's middle cell
+# sits on both limits and is kept; Mesa's east-most misses flat_fraction by 0.01; Weld's middle has no data.
+TERRAIN: dict[str, list[tuple[float, float, float] | None]] = {
+    "Alamosa": [(14.0, 0.30, 0.30), (6.5, 0.55, 0.20), (3.0, 0.85, 0.05), (2.0, 0.95, 0.02), (1.5, 0.97, 0.01)],
+    "Lincoln": [(3.5, 0.90, 0.08), (2.8, 0.95, 0.05), (5.0, 0.60, 0.20), (4.2, 0.75, 0.12), (2.2, 0.97, 0.03)],
+    "Mesa": [(22.0, 0.10, 0.35), (18.0, 0.15, 0.30), (9.0, 0.40, 0.25), (6.0, 0.55, 0.22), (4.8, 0.59, 0.18)],
+    "Weld": [(4.0, 0.70, 0.10), (3.0, 0.88, 0.06), None, (2.5, 0.92, 0.04), (7.5, 0.50, 0.15)],
+}
+ELEVATION_M = {"Alamosa": 2300.0, "Lincoln": 1650.0, "Mesa": 1900.0, "Weld": 1500.0}
+
+
+def terrain_columns(county: str, i: int) -> dict[str, Any]:
+    t = TERRAIN[county][i]
+    if t is None:
+        return {
+            "slope_mean_deg": None,
+            "slope_p90_deg": None,
+            "flat_fraction": None,
+            "south_fraction": None,
+            "elevation_mean_m": None,
+            "valid_fraction": 0.0,
+            "terrain_note": "no valid pixels",
+        }
+    p90, flat, south = t
+    return {
+        "slope_mean_deg": round(p90 / 2, 2),
+        "slope_p90_deg": p90,
+        "flat_fraction": flat,
+        "south_fraction": south,
+        "elevation_mean_m": ELEVATION_M[county] + 10 * i,
+        "valid_fraction": 1.0,
+        "terrain_note": None,
+    }
+
+
 PRESETS = (
     Preset("eastern Colorado", "fixture: Lincoln and Weld counties", ("Lincoln", "Weld")),
     Preset("San Luis Valley", "fixture: Alamosa County", ("Alamosa",)),
@@ -60,6 +96,7 @@ def fixture_cells() -> list[dict[str, Any]]:
                     "county_source": "admin:district",
                     "viirs_year": 2020,
                 }
+                | terrain_columns(county, i)
             )
     return sorted(cells, key=lambda c: c["cell_id"])
 
@@ -75,6 +112,13 @@ def cells_table(cells: list[dict[str, Any]]) -> pa.Table:
             ("county", pa.string()),
             ("county_source", pa.string()),
             ("viirs_year", pa.int16()),
+            ("slope_mean_deg", pa.float64()),
+            ("slope_p90_deg", pa.float64()),
+            ("flat_fraction", pa.float64()),
+            ("south_fraction", pa.float64()),
+            ("elevation_mean_m", pa.float64()),
+            ("valid_fraction", pa.float64()),
+            ("terrain_note", pa.string()),
         ]
     )
     return pa.Table.from_pylist(cells, schema=schema)
