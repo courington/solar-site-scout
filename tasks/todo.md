@@ -269,12 +269,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Extraction step 5. Copy Colorado's SigLIP rows, L2-normalized, into `data/work/embeddings.parquet`. Write `similarity.py` (pure cosine top-k over a numpy matrix, Decision 4). Add `find_similar`, which takes a cell or point reference (site references come with Task 12). It returns a new cell set and each cell's best fragment as evidence.
 
 **Acceptance criteria:**
-- [ ] A fragment's own cell ranks first against itself; top-k respects the input cell set
-- [ ] The matrix's memory size is recorded and under the spec's 150 MB estimate, or the spec is corrected
-- [ ] `find_similar` returns a `SimilarityResult` whose `cell_set_id` `rank_cells` can use later
+- [x] A fragment's own cell ranks first against itself; top-k respects the input cell set
+- [x] The matrix's memory size is recorded and under the spec's 150 MB estimate, or the spec is corrected
+  - 101.9 MB (22,111 × 1,152 float32), recorded in `embeddings.source.json` and SPEC.md. 213 cells have no usable embeddings: duplicate, ambiguous and shared-vector fragments are dropped (Probe Results).
+- [x] `find_similar` returns a `SimilarityResult` whose `cell_set_id` `rank_cells` can use later
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_similarity.py tests/test_tools.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_similarity.py tests/test_tools.py`
 
 **Dependencies:** Task 10
 

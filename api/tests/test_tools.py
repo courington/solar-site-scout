@@ -28,6 +28,7 @@ from sitescout.models import (
     BBox,
     DevelopmentFilter,
     DistanceQuery,
+    SimilarityQuery,
     TerrainFilter,
     VegetationFilter,
 )
@@ -38,6 +39,7 @@ from sitescout.tools import (
     filter_development,
     filter_terrain,
     filter_vegetation,
+    find_similar,
     measure_distance,
     resolve_area,
     scout_tools,
@@ -452,3 +454,77 @@ async def test_vegetation_on_an_empty_set(deps: ScoutDeps) -> None:
     assert none.count == 0
     assert none.stats["winter_imagery_cells"] == 0
     assert none.stats["snow_risk_cells"] == 0
+
+
+# ---------------------------------------------------------------- find_similar
+
+
+async def similar(deps: ScoutDeps, **q):
+    return await find_similar(ctx(deps), SimilarityQuery(**q))
+
+
+async def test_reference_cell_ranks_first_then_its_lookalikes(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await similar(deps, cell_set_id=area.cell_set_id, reference_cell="436U_894L", top_k=4)
+    assert result.reference == "436U_894L"
+    assert result.reference_fragment_id == "436U_894L:0:0"  # the four fragments tie on distance; first id wins
+    assert result.cells[0].cell_id == "436U_894L" and result.cells[0].score == pytest.approx(1.0, abs=1e-4)
+    assert {c.cell_id for c in result.cells[1:]} <= {f"436U_{n}L" for n in range(892, 897)}  # Lincoln looks alike
+    assert [c.score for c in result.cells] == sorted((c.score for c in result.cells), reverse=True)
+    assert result.searched == 80  # 20 cells x 4 fragments
+    assert result.reference_imagery_date == "2020-02-11"
+    assert result.cells[0].fragment_imagery_date == "2020-02-11"
+
+
+async def test_similarity_respects_the_cell_set(deps: ScoutDeps) -> None:
+    weld = await resolve(deps, kind="county", name="Weld")
+    result = await similar(deps, cell_set_id=weld.cell_set_id, reference_cell="436U_894L", top_k=10)
+    assert {c.cell_id for c in result.cells} == {f"450U_{n}L" for n in range(898, 903)}
+    assert result.searched == 20
+
+
+async def test_similar_set_is_a_cell_set_that_carries_scores(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await similar(deps, cell_set_id=area.cell_set_id, reference_cell="436U_894L", top_k=3)
+    s = deps.sets.get(result.cell_set_id)
+    assert s.parent_id == area.cell_set_id
+    assert set(s.cell_ids) == {c.cell_id for c in result.cells}
+    assert s.applied == "top 3 by similarity to 436U_894L"
+    assert s.similarity == {c.cell_id: (c.score, c.fragment_id) for c in result.cells}
+    assert s.similarity_reference == "436U_894L"
+
+
+async def test_later_filters_keep_the_similarity_scores(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await similar(deps, cell_set_id=area.cell_set_id, reference_cell="436U_894L", top_k=6)
+    flat = await terrain(deps, cell_set_id=result.cell_set_id)
+    s = deps.sets.get(flat.cell_set_id)
+    assert s.similarity is not None and set(s.similarity) == set(s.cell_ids)
+    assert s.similarity_reference == "436U_894L"
+
+
+async def test_reference_point_uses_the_nearest_fragment(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    # 436U_894L's center is 39.20, -103.71; its north-east fragment sits about 1.7 km north and east
+    result = await similar(deps, cell_set_id=area.cell_set_id, reference_point=(-103.70, 39.21), top_k=1)
+    assert result.reference == "39.2100, -103.7000"
+    assert result.reference_fragment_id == "436U_894L:0:342"
+    assert result.cells[0].cell_id == "436U_894L"
+
+
+async def test_point_far_from_every_fragment_is_an_error_the_model_can_fix(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    with pytest.raises(ModelRetry, match="reference_cell"):
+        await similar(deps, cell_set_id=area.cell_set_id, reference_point=(-105.0, 38.0))
+
+
+async def test_unknown_reference_cell_is_an_error_the_model_can_fix(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    with pytest.raises(ModelRetry, match="999U_999L"):
+        await similar(deps, cell_set_id=area.cell_set_id, reference_cell="999U_999L")
+
+
+async def test_reference_sites_are_not_loaded_yet(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    with pytest.raises(ModelRetry, match="reference_cell or reference_point"):
+        await similar(deps, cell_set_id=area.cell_set_id, reference_site="Comanche Solar")

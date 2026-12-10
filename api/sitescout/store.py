@@ -15,8 +15,17 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import numpy as np
 
-from sitescout.thresholds import CO_MAX_LAT, CO_MAX_LON, CO_MIN_LAT, CO_MIN_LON, STATE_LINE_TOLERANCE_DEG
+from sitescout.geo import haversine_km
+from sitescout.thresholds import (
+    CO_MAX_LAT,
+    CO_MAX_LON,
+    CO_MIN_LAT,
+    CO_MIN_LON,
+    FRAGMENT_REACH_KM,
+    STATE_LINE_TOLERANCE_DEG,
+)
 
 
 class StoreError(ValueError):
@@ -37,6 +46,23 @@ class CellSet:
     cell_ids: tuple[str, ...]  # sorted
     parent_id: str | None
     applied: str
+    # Set by find_similar and kept by later filters, so rank_cells can use a similarity term:
+    # cell_id -> (cosine of the cell's best fragment, that fragment's id)
+    similarity: dict[str, tuple[float, str]] | None = None
+    similarity_reference: str | None = None
+
+
+@dataclass(frozen=True)
+class Embeddings:
+    """The fragment matrix and what each row is. Rows are L2-normalized and sorted by fragment_id."""
+
+    matrix: np.ndarray  # float32, fragments x dimensions
+    fragment_ids: np.ndarray
+    cell_ids: np.ndarray
+    imagery_dates: np.ndarray
+    lats: np.ndarray
+    lons: np.ndarray
+    row_of: dict[str, int]
 
 
 @dataclass
@@ -45,8 +71,22 @@ class CellSets:
 
     _sets: dict[str, CellSet] = field(default_factory=dict)
 
-    def add(self, cell_ids: Sequence[str], parent_id: str | None, applied: str) -> CellSet:
-        cell_set = CellSet(f"s{len(self._sets) + 1}", tuple(sorted(cell_ids)), parent_id, applied)
+    def add(
+        self,
+        cell_ids: Sequence[str],
+        parent_id: str | None,
+        applied: str,
+        similarity: dict[str, tuple[float, str]] | None = None,
+        similarity_reference: str | None = None,
+    ) -> CellSet:
+        """A new set. Without similarity of its own, it keeps its parent's scores for the cells it holds."""
+        parent = self._sets.get(parent_id) if parent_id else None
+        if similarity is None and parent is not None and parent.similarity is not None:
+            similarity = {c: parent.similarity[c] for c in cell_ids if c in parent.similarity}
+            similarity_reference = parent.similarity_reference
+        cell_set = CellSet(
+            f"s{len(self._sets) + 1}", tuple(sorted(cell_ids)), parent_id, applied, similarity, similarity_reference
+        )
         self._sets[cell_set.cell_set_id] = cell_set
         return cell_set
 
@@ -78,6 +118,7 @@ class Store:
         self._con.execute(f"create view cells as select * from read_parquet('{self.data_dir / 'cells.parquet'}')")
         self.regions: list[dict[str, Any]] = json.loads((self.data_dir / "regions.json").read_text())
         self._by_name = {_norm(r["name"]): r for r in self.regions}
+        self._embeddings: Embeddings | None = None
 
     def _query(self, sql: str, params: Sequence[Any] = ()) -> list[tuple]:
         # A cursor per query: DuckDB connections aren't safe to share across concurrent requests.
@@ -204,6 +245,54 @@ class Store:
                 f"No Colorado cell {cell_id!r}. Use a cell_id returned by rank_cells, describe_cells or find_similar."
             )
         return float(rows[0][0]), float(rows[0][1])
+
+    # ------------------------------------------------------------ embeddings
+
+    def embeddings(self) -> Embeddings:
+        """The fragment matrix, read once per process (about 111 MB for Colorado)."""
+        if self._embeddings is None:
+            import pyarrow.compute as pc
+            import pyarrow.parquet as pq
+
+            path = self.data_dir / "embeddings.parquet"
+            if not path.exists():
+                raise StoreError("Similarity search isn't available: this store has no embeddings.")
+            t = pq.read_table(path, columns=["fragment_id", "cell_id", "imagery_date", "lat", "lon", "embedding"])
+            n = t.num_rows
+            matrix = pc.list_flatten(t["embedding"]).to_numpy().astype(np.float32).reshape(n, -1)
+            fragment_ids = np.array(t.column("fragment_id").to_pylist())
+            self._embeddings = Embeddings(
+                matrix=matrix,
+                fragment_ids=fragment_ids,
+                cell_ids=np.array(t.column("cell_id").to_pylist()),
+                imagery_dates=np.array(t.column("imagery_date").to_pylist()),
+                lats=t.column("lat").to_numpy(),
+                lons=t.column("lon").to_numpy(),
+                row_of={f: i for i, f in enumerate(fragment_ids.tolist())},
+            )
+        return self._embeddings
+
+    def cell_reference_row(self, cell_id: str) -> int:
+        """The row of a cell's most central fragment (ties go to the first fragment_id)."""
+        lat, lon = self.cell_center(cell_id)
+        emb = self.embeddings()
+        rows = np.flatnonzero(emb.cell_ids == cell_id)
+        if rows.size == 0:
+            raise StoreError(f"Cell {cell_id} has no imagery embeddings; choose another reference cell.")
+        km = haversine_km(lat, lon, emb.lats[rows], emb.lons[rows])
+        return int(rows[np.argmin(np.round(km, 6))])
+
+    def point_reference_row(self, lat: float, lon: float) -> int:
+        """The row of the fragment whose center is nearest a point, if the point is inside its window."""
+        emb = self.embeddings()
+        km = haversine_km(lat, lon, emb.lats, emb.lons)
+        row = int(np.argmin(km))
+        if km[row] > FRAGMENT_REACH_KM:
+            raise StoreError(
+                f"No imagery fragment covers {lat:.4f}, {lon:.4f} (the nearest center is {km[row]:.1f} km away, "
+                f"in cell {emb.cell_ids[row]}). Give a point inside Colorado's cells, or use reference_cell."
+            )
+        return row
 
     def field_stats(self, cell_ids: Sequence[str], fields: Sequence[str]) -> dict[str, float]:
         """min, median and max of each field over the cells, as '<field>_min' etc.; empty for no cells."""

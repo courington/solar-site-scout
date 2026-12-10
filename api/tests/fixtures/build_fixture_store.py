@@ -9,14 +9,17 @@ an area or a filter keeps. Later tasks add their columns (terrain, development, 
 """
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from extract.cells import polygon_wkb
 from extract.regions import Preset, build_regions
+from extract.siglip import schema as siglip_schema
 
 STORE_DIR = Path(__file__).resolve().parent / "store"
 
@@ -224,10 +227,49 @@ def cells_table(cells: list[dict[str, Any]]) -> pa.Table:
     return pa.Table.from_pylist(cells, schema=schema)
 
 
+# Synthetic SigLIP fragments: 4 per cell (a 2 x 2 layout, not the real 3 x 3) of 8 dimensions (not 1,152).
+# Each county has its own axis, so a cell looks most like its own county's cells; a small per-cell term and
+# seeded noise keep scores distinct.
+EMBED_DIM = 8
+COUNTY_AXIS = {"Alamosa": 0, "Lincoln": 1, "Mesa": 2, "Weld": 3}
+FRAGMENT_OFFSETS_PX = ((0, 0), (0, 342), (342, 0), (342, 342))  # (row, column)
+FRAGMENT_OFFSET_DEG = 0.0154  # about 1.7 km from the cell center to a fragment center
+
+
+def embeddings_table(cells: list[dict[str, Any]]) -> pa.Table:
+    rng = np.random.default_rng(11)
+    rows = []
+    for cell in cells:
+        i = int(cell["cell_id"].split("_")[1][:-1])  # any per-cell number will do
+        lon_step = FRAGMENT_OFFSET_DEG / math.cos(math.radians(cell["lat"]))
+        for r, c in FRAGMENT_OFFSETS_PX:
+            v = np.zeros(EMBED_DIM)
+            v[COUNTY_AXIS[cell["county"]]] = 1.0
+            v[4 + i % 4] += 0.3
+            v += rng.normal(0.0, 0.05, EMBED_DIM)
+            v /= np.linalg.norm(v)
+            rows.append(
+                {
+                    "fragment_id": f"{cell['cell_id']}:{r}:{c}",
+                    "cell_id": cell["cell_id"],
+                    "unique_id": f"synthetic-{cell['cell_id']}-{r}-{c}",
+                    "product_id": "synthetic",
+                    "imagery_date": cell["imagery_date"],
+                    "imagery_season": cell["imagery_season"],
+                    "lat": round(cell["lat"] + (FRAGMENT_OFFSET_DEG if r == 0 else -FRAGMENT_OFFSET_DEG), 6),
+                    "lon": round(cell["lon"] + (lon_step if c else -lon_step), 6),
+                    "pixel_bbox": [c, r, c + 384, r + 384],
+                    "embedding": v.astype(np.float32).tolist(),
+                }
+            )
+    return pa.Table.from_pylist(sorted(rows, key=lambda r: r["fragment_id"]), schema=siglip_schema(EMBED_DIM))
+
+
 def build(out_dir: Path = STORE_DIR) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     cells = fixture_cells()
     pq.write_table(cells_table(cells), out_dir / "cells.parquet", compression="zstd")
+    pq.write_table(embeddings_table(cells), out_dir / "embeddings.parquet", compression="zstd")
     regions = build_regions(cells, PRESETS)
     (out_dir / "regions.json").write_text(json.dumps(regions, indent=1) + "\n")
     manifest = {"synthetic": True, "built_by": "api/tests/fixtures/build_fixture_store.py", "cells": len(cells)}
