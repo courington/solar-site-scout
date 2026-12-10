@@ -91,7 +91,7 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 
 - [x] Task 8: Extract VIIRS lit blocks and calibrate `LIT_MIN_RADIANCE`
 - [x] Task 9: Development tools: `filter_development` and `measure_distance`
-- [ ] Task 10: Vegetation slice: NDVI extraction, `DENSE_VEG_NDVI` and `filter_vegetation`
+- [x] Task 10: Vegetation slice: NDVI extraction, `DENSE_VEG_NDVI` and `filter_vegetation`
 - [ ] Task 11: Embeddings slice: SigLIP extraction, cosine top-k and `find_similar`
 - [ ] Task 12: Reference solar sites
 - [ ] Task 13: Ranking and `describe_cells`

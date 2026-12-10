@@ -43,10 +43,20 @@ def test_lit_threshold_is_calibrated_with_its_evidence() -> None:
     assert "calibrated in Task 8" in comment and "UNCALIBRATED" not in comment
 
 
+def test_dense_vegetation_threshold_is_calibrated_with_its_evidence() -> None:
+    assert thresholds.DENSE_VEG_NDVI == 0.4
+    comment = comment_above(constant_lines()["DENSE_VEG_NDVI"])
+    assert "calibrated in Task 10" in comment and "NLCD" in comment
+
+
+def test_snow_risk_covers_winter_and_mountain_spring() -> None:
+    assert set(thresholds.WINTER_MONTHS) <= set(thresholds.SNOW_SEASON_MONTHS)
+    assert thresholds.SNOW_RISK_MIN_ELEVATION_M == 2700.0
+
+
 def test_spec_defaults() -> None:
     assert thresholds.FLAT_MAX_DEG == 5.0
     assert thresholds.FLAT_MIN_FRACTION == 0.6
-    assert thresholds.DENSE_VEG_NDVI == 0.5
     assert thresholds.UNFORESTED_MAX_DENSE_FRACTION == 0.2
     assert thresholds.MIN_CLEAR_FRACTION == 0.5
 

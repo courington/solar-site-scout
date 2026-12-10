@@ -158,6 +158,26 @@ class Store:
         )
         return [r[0] for r in rows if r[2]], sum(1 for r in rows if r[1])
 
+    def filter_vegetation(
+        self, cell_ids: Sequence[str], max_dense_veg_fraction: float
+    ) -> tuple[list[str], int, int, int]:
+        """(kept cell ids, cells dropped for null vegetation, kept with winter imagery, kept with snow risk)."""
+        rows = self._query(
+            """
+            select cell_id,
+                   dense_veg_fraction is null as no_data,
+                   coalesce(dense_veg_fraction <= $2, false) as keep,
+                   imagery_season = 'winter' as winter,
+                   coalesce(snow_risk, false) as snow
+            from cells where cell_id in (select unnest($1))
+            order by cell_id
+            """,
+            (list(cell_ids), max_dense_veg_fraction),
+        )
+        kept = [r for r in rows if r[2]]
+        winter = sum(1 for r in kept if r[3])
+        return [r[0] for r in kept], sum(1 for r in rows if r[1]), winter, sum(1 for r in kept if r[4])
+
     def filter_development(
         self, cell_ids: Sequence[str], max_distance_km: float, min_distance_km: float = 0.0
     ) -> tuple[list[str], int]:

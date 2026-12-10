@@ -49,6 +49,8 @@ DEV_DISTANCE_KM: dict[str, list[float | None]] = {
     "Weld": [0.6, 1.5, 4.0, 10.0, 18.0],
 }
 ELEVATION_M = {"Alamosa": 2300.0, "Lincoln": 1650.0, "Mesa": 1900.0, "Weld": 1500.0}
+# Mesa's west-most cell sits high in the mountains, so its April imagery carries snow risk.
+ELEVATION_OVERRIDE_M = {("Mesa", 0): 2950.0}
 
 
 def terrain_columns(county: str, i: int) -> dict[str, Any]:
@@ -69,9 +71,65 @@ def terrain_columns(county: str, i: int) -> dict[str, Any]:
         "slope_p90_deg": p90,
         "flat_fraction": flat,
         "south_fraction": south,
-        "elevation_mean_m": ELEVATION_M[county] + 10 * i,
+        "elevation_mean_m": ELEVATION_OVERRIDE_M.get((county, i), ELEVATION_M[county] + 10 * i),
         "valid_fraction": 1.0,
         "terrain_note": None,
+    }
+
+
+# Vegetation per cell, west to east: (dense_veg_fraction, ndvi_median, clear_fraction, imagery_date).
+# dense_veg_fraction None = null vegetation: Lincoln's east-most product is empty and Mesa's fourth cell is
+# under the 0.5 clear fraction. Five kept-at-0.2 cells have December-February imagery,
+# and Mesa's west-most cell has snow-risk April imagery.
+VEGETATION: dict[str, list[tuple[float | None, float | None, float, str]]] = {
+    "Alamosa": [
+        (0.05, 0.18, 0.99, "2021-01-15"),
+        (0.35, 0.41, 1.0, "2022-07-08"),
+        (0.10, 0.22, 1.0, "2022-07-08"),
+        (0.20, 0.30, 0.97, "2019-12-03"),
+        (0.45, 0.52, 1.0, "2022-07-08"),
+    ],
+    "Lincoln": [
+        (0.02, 0.15, 1.0, "2019-06-03"),
+        (0.01, 0.12, 1.0, "2019-06-03"),
+        (0.19, 0.28, 0.95, "2020-02-11"),
+        (0.03, 0.16, 1.0, "2019-06-03"),
+        (None, None, 0.0, "2018-09-14"),
+    ],
+    "Mesa": [
+        (0.05, 0.10, 0.9, "2021-04-20"),  # snow on a mountain cell in April: reads as unforested
+        (0.50, 0.48, 0.9, "2021-08-20"),
+        (0.25, 0.33, 0.8, "2021-08-20"),
+        (None, None, 0.3, "2021-08-20"),
+        (0.12, 0.24, 1.0, "2023-01-30"),
+    ],
+    "Weld": [
+        (0.30, 0.38, 1.0, "2022-06-14"),
+        (0.15, 0.26, 1.0, "2022-06-14"),
+        (0.05, 0.17, 1.0, "2017-12-22"),
+        (0.21, 0.31, 1.0, "2022-06-14"),
+        (0.04, 0.16, 1.0, "2022-06-14"),
+    ],
+}
+SNOW_SEASON_MONTHS = (11, 12, 1, 2, 3, 4, 5)
+SEASON_BY_MONTH = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring"}
+SEASON_BY_MONTH |= {6: "summer", 7: "summer", 8: "summer", 9: "autumn", 10: "autumn", 11: "autumn"}
+
+
+def vegetation_columns(county: str, i: int) -> dict[str, Any]:
+    dense, median, clear, date = VEGETATION[county][i]
+    note = None
+    if dense is None:
+        note = "empty product (metadata nodata 1.00)" if clear == 0.0 else None
+    return {
+        "ndvi_median": median,
+        "dense_veg_fraction": dense,
+        "clear_fraction": clear,
+        "imagery_date": date,
+        "imagery_season": SEASON_BY_MONTH[int(date[5:7])],
+        "snow_risk": SEASON_BY_MONTH[int(date[5:7])] == "winter"
+        or (int(date[5:7]) in SNOW_SEASON_MONTHS and (county, i) in ELEVATION_OVERRIDE_M),
+        "veg_note": note,
     }
 
 
@@ -126,6 +184,7 @@ def fixture_cells() -> list[dict[str, Any]]:
                 }
                 | terrain_columns(county, i)
                 | development_columns(county, i)
+                | vegetation_columns(county, i)
             )
     return sorted(cells, key=lambda c: c["cell_id"])
 
@@ -153,6 +212,13 @@ def cells_table(cells: list[dict[str, Any]]) -> pa.Table:
             ("lit_fraction", pa.float64()),
             ("dev_distance_km", pa.float64()),
             ("viirs_note", pa.string()),
+            ("ndvi_median", pa.float64()),
+            ("dense_veg_fraction", pa.float64()),
+            ("clear_fraction", pa.float64()),
+            ("imagery_date", pa.string()),
+            ("imagery_season", pa.string()),
+            ("snow_risk", pa.bool_()),
+            ("veg_note", pa.string()),
         ]
     )
     return pa.Table.from_pylist(cells, schema=schema)

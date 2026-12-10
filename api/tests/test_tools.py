@@ -23,13 +23,21 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from sitescout.geo import haversine_km
-from sitescout.models import AreaQuery, BBox, DevelopmentFilter, DistanceQuery, TerrainFilter
+from sitescout.models import (
+    AreaQuery,
+    BBox,
+    DevelopmentFilter,
+    DistanceQuery,
+    TerrainFilter,
+    VegetationFilter,
+)
 from sitescout.store import CellSets, Store
 from sitescout.tools import (
     ScoutDeps,
     cell_set,
     filter_development,
     filter_terrain,
+    filter_vegetation,
     measure_distance,
     resolve_area,
     scout_tools,
@@ -381,3 +389,66 @@ async def test_unknown_cell(deps: ScoutDeps, field: str) -> None:
     q = {"from_cell": "436U_896L", "to_cell": "436U_896L"} | {field: "999U_999L"}
     with pytest.raises(ModelRetry, match="999U_999L"):
         await measure_distance(ctx(deps), DistanceQuery(**q))
+
+
+# ---------------------------------------------------------------- filter_vegetation
+
+
+async def vegetation(deps: ScoutDeps, **f):
+    return await filter_vegetation(ctx(deps), VegetationFilter(**f))
+
+
+async def test_vegetation_keeps_cells_at_or_under_the_dense_fraction(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    summary = await vegetation(deps, cell_set_id=area.cell_set_id)
+    kept = deps.sets.get(summary.cell_set_id).cell_ids
+    assert summary.count == 12
+    assert "416U_920L" in kept  # exactly 0.2
+    assert "450U_899L" not in kept  # 0.21
+    assert summary.applied == "dense_veg_fraction <= 0.2"
+
+
+async def test_null_vegetation_is_dropped_and_counted(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    summary = await vegetation(deps, cell_set_id=area.cell_set_id, max_dense_veg_fraction=1.0)
+    kept = deps.sets.get(summary.cell_set_id).cell_ids
+    assert summary.count == 18 and summary.dropped_no_data == 2
+    assert "436U_892L" not in kept  # empty product
+    assert "432U_937L" not in kept  # under the 0.5 clear fraction
+
+
+async def test_vegetation_stats_count_winter_imagery(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    stats = (await vegetation(deps, cell_set_id=area.cell_set_id)).stats
+    assert stats == {
+        "dense_veg_fraction_min": 0.01,
+        "dense_veg_fraction_median": 0.05,
+        "dense_veg_fraction_max": 0.2,
+        "winter_imagery_cells": 5,
+        "snow_risk_cells": 6,  # the 5 winter cells and Mesa's mountain cell imaged in April
+    }
+
+
+async def test_vegetation_chains_after_terrain(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="region", name="eastern Colorado")
+    flat = await terrain(deps, cell_set_id=area.cell_set_id)
+    low = await vegetation(deps, cell_set_id=flat.cell_set_id)
+    assert list(deps.sets.get(low.cell_set_id).cell_ids) == [
+        "436U_893L",
+        "436U_894L",
+        "436U_895L",
+        "436U_896L",
+        "450U_901L",
+    ]
+    assert low.parent_id == flat.cell_set_id
+    assert low.dropped_no_data == 1
+    assert low.stats["winter_imagery_cells"] == 1  # 436U_894L, February 2020
+    assert low.stats["snow_risk_cells"] == 1
+
+
+async def test_vegetation_on_an_empty_set(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="county", name="Mesa")
+    none = await vegetation(deps, cell_set_id=area.cell_set_id, max_dense_veg_fraction=0.0)
+    assert none.count == 0
+    assert none.stats["winter_imagery_cells"] == 0
+    assert none.stats["snow_risk_cells"] == 0
