@@ -73,7 +73,7 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 
 ### Phase 2: Foundation
 - [x] Task 2: Repository scaffold, Makefile and offline CI
-- [ ] Task 3: Core Pydantic models and thresholds module
+- [x] Task 3: Core Pydantic models and thresholds module
 - [ ] Task 4: Pure geo and terrain math with synthetic tests
 
 ### Checkpoint 2: Foundation
