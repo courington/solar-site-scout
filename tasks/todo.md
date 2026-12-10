@@ -48,13 +48,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Acceptance criteria:**
 - [x] `make install && make test` works from a fresh clone
-- [ ] CI runs on push and passes (simulated locally from a fresh clone; the branch isn't pushed yet)
+- [x] CI runs on push and passes (run 48480476007, 2026-12-10)
 - [x] `.env.example` lists every backend variable in the spec, all empty
 
 **Verification:**
 - [x] Tests pass: `make test`
 - [x] Lint passes: `make lint`
-- [ ] Manual check: the CI run on the pushed branch is green
+- [x] Manual check: the CI run on the pushed branch is green
 
 **Dependencies:** Checkpoint 1
 
