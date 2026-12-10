@@ -22,9 +22,18 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from sitescout.models import AreaQuery, BBox, TerrainFilter
+from sitescout.geo import haversine_km
+from sitescout.models import AreaQuery, BBox, DevelopmentFilter, DistanceQuery, TerrainFilter
 from sitescout.store import CellSets, Store
-from sitescout.tools import ScoutDeps, cell_set, filter_terrain, resolve_area, scout_tools
+from sitescout.tools import (
+    ScoutDeps,
+    cell_set,
+    filter_development,
+    filter_terrain,
+    measure_distance,
+    resolve_area,
+    scout_tools,
+)
 from tests.fixtures.build_fixture_store import STORE_DIR
 
 pytestmark = pytest.mark.anyio
@@ -288,3 +297,87 @@ async def test_nothing_left_is_a_count_of_zero(deps: ScoutDeps) -> None:
 async def test_filter_on_an_unknown_set(deps: ScoutDeps) -> None:
     with pytest.raises(ModelRetry, match="s42"):
         await terrain(deps, cell_set_id="s42")
+
+
+# ---------------------------------------------------------------- filter_development
+
+
+async def development(deps: ScoutDeps, **f):
+    return await filter_development(ctx(deps), DevelopmentFilter(**f))
+
+
+async def test_max_distance_keeps_cells_at_or_under_it(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    summary = await development(deps, cell_set_id=area.cell_set_id, max_distance_km=10.0)
+    kept = deps.sets.get(summary.cell_set_id).cell_ids
+    assert summary.count == 12
+    assert "432U_937L" in kept and "432U_938L" in kept  # 10.0 and 9.9 km
+    assert "432U_936L" not in kept  # 10.1 km
+    assert summary.dropped_no_data == 1  # Mesa's west-most cell
+    assert summary.applied == "dev_distance_km <= 10.0"
+
+
+async def test_min_and_max_distance(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    summary = await development(deps, cell_set_id=area.cell_set_id, max_distance_km=10.0, min_distance_km=2.0)
+    assert list(deps.sets.get(summary.cell_set_id).cell_ids) == [
+        "416U_920L",
+        "416U_921L",
+        "432U_937L",
+        "432U_938L",
+        "436U_894L",
+        "436U_895L",
+        "450U_899L",
+        "450U_900L",
+    ]
+    assert summary.applied == "dev_distance_km <= 10.0 and dev_distance_km >= 2.0"
+
+
+async def test_development_chains_after_terrain(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="region", name="eastern Colorado")
+    flat = await terrain(deps, cell_set_id=area.cell_set_id)
+    near = await development(deps, cell_set_id=flat.cell_set_id, max_distance_km=5.0)
+    assert list(deps.sets.get(near.cell_set_id).cell_ids) == ["436U_893L", "436U_894L", "450U_901L", "450U_902L"]
+    assert near.parent_id == flat.cell_set_id
+
+
+async def test_development_stats(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    stats = (await development(deps, cell_set_id=area.cell_set_id, max_distance_km=10.0)).stats
+    assert stats == {"dev_distance_km_min": 0.6, "dev_distance_km_median": 3.6, "dev_distance_km_max": 10.0}
+
+
+async def test_min_above_max_is_an_error_the_model_can_fix(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    with pytest.raises(ModelRetry, match="min_distance_km"):
+        await development(deps, cell_set_id=area.cell_set_id, max_distance_km=5.0, min_distance_km=8.0)
+
+
+# ---------------------------------------------------------------- measure_distance
+
+LINCOLN_WEST = (39.20, -103.95)  # 436U_896L
+WELD_WEST = (40.45, -104.75)  # 450U_902L
+
+
+async def test_cell_to_cell(deps: ScoutDeps) -> None:
+    result = await measure_distance(ctx(deps), DistanceQuery(from_cell="436U_896L", to_cell="450U_902L"))
+    assert result.from_cell == "436U_896L" and result.to == "450U_902L"
+    assert result.distance_km == pytest.approx(haversine_km(*LINCOLN_WEST, *WELD_WEST), abs=0.005)
+
+
+async def test_cell_to_point(deps: ScoutDeps) -> None:
+    result = await measure_distance(ctx(deps), DistanceQuery(from_cell="436U_896L", to_point=(-104.99, 39.74)))
+    assert result.to == "39.7400, -104.9900"
+    assert result.distance_km == pytest.approx(haversine_km(*LINCOLN_WEST, 39.74, -104.99), abs=0.005)
+
+
+async def test_distance_to_itself_is_zero(deps: ScoutDeps) -> None:
+    result = await measure_distance(ctx(deps), DistanceQuery(from_cell="436U_896L", to_cell="436U_896L"))
+    assert result.distance_km == 0.0
+
+
+@pytest.mark.parametrize("field", ["from_cell", "to_cell"])
+async def test_unknown_cell(deps: ScoutDeps, field: str) -> None:
+    q = {"from_cell": "436U_896L", "to_cell": "436U_896L"} | {field: "999U_999L"}
+    with pytest.raises(ModelRetry, match="999U_999L"):
+        await measure_distance(ctx(deps), DistanceQuery(**q))

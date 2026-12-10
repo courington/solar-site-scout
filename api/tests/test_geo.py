@@ -88,3 +88,23 @@ def test_state_line_county() -> None:
     larimer_like = [(-106.2, 40.25), (-105.0, 40.25), (-105.0, 41.0), (-106.2, 41.0)]
     assert point_in_polygon(-105.5, 40.95, [larimer_like])
     assert not point_in_polygon(-105.5, 41.05, [larimer_like])
+
+
+# ---------------------------------------------------------------- nearest point
+
+
+def test_nearest_km_finds_the_closest_target() -> None:
+    from sitescout.geo import nearest_km
+
+    targets_lat = np.array([COLORADO_SPRINGS[0], 40.0, DENVER[0]])
+    targets_lon = np.array([COLORADO_SPRINGS[1], -103.0, DENVER[1] + 0.01])
+    d = nearest_km(np.array([DENVER[0], 39.99]), np.array([DENVER[1], -103.0]), targets_lat, targets_lon)
+    assert d[0] == pytest.approx(haversine_km(*DENVER, DENVER[0], DENVER[1] + 0.01))
+    assert d[1] == pytest.approx(haversine_km(39.99, -103.0, 40.0, -103.0))
+
+
+def test_nearest_km_with_no_targets_is_nan() -> None:
+    from sitescout.geo import nearest_km
+
+    d = nearest_km(np.array([39.0]), np.array([-104.0]), np.array([]), np.array([]))
+    assert np.isnan(d[0])

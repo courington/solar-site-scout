@@ -158,6 +158,33 @@ class Store:
         )
         return [r[0] for r in rows if r[2]], sum(1 for r in rows if r[1])
 
+    def filter_development(
+        self, cell_ids: Sequence[str], max_distance_km: float, min_distance_km: float = 0.0
+    ) -> tuple[list[str], int]:
+        """(kept cell ids, cells dropped for having no development data)."""
+        rows = self._query(
+            """
+            select cell_id,
+                   dev_distance_km is null as no_data,
+                   coalesce(dev_distance_km <= $2 and dev_distance_km >= $3, false) as keep
+            from cells where cell_id in (select unnest($1))
+            order by cell_id
+            """,
+            (list(cell_ids), max_distance_km, min_distance_km),
+        )
+        return [r[0] for r in rows if r[2]], sum(1 for r in rows if r[1])
+
+    # ------------------------------------------------------------ single cells
+
+    def cell_center(self, cell_id: str) -> tuple[float, float]:
+        """(lat, lon) of a cell's center."""
+        rows = self._query("select lat, lon from cells where cell_id = ?", (cell_id,))
+        if not rows:
+            raise StoreError(
+                f"No Colorado cell {cell_id!r}. Use a cell_id returned by rank_cells, describe_cells or find_similar."
+            )
+        return float(rows[0][0]), float(rows[0][1])
+
     def field_stats(self, cell_ids: Sequence[str], fields: Sequence[str]) -> dict[str, float]:
         """min, median and max of each field over the cells, as '<field>_min' etc.; empty for no cells."""
         if not cell_ids:

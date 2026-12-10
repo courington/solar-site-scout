@@ -222,12 +222,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Compute `dev_distance_km` per cell (nearest lit block center, own-cell blocks included, never zero by default). Add `filter_development` and `measure_distance` to the store and toolset.
 
 **Acceptance criteria:**
-- [ ] A cell containing a lit block gets the distance to its nearest block, not 0
-- [ ] `filter_development` honors max and optional min distance on the fixture store
-- [ ] `measure_distance` matches `geo.haversine` for cell-to-cell and cell-to-point
+- [x] A cell containing a lit block gets the distance to its nearest block, not 0
+- [x] `filter_development` honors max and optional min distance on the fixture store
+- [x] `measure_distance` matches `geo.haversine` for cell-to-cell and cell-to-point
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_tools.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_tools.py`
 
 **Dependencies:** Task 8
 

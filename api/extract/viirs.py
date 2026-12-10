@@ -4,7 +4,8 @@ Run from api/ after extract.cells:
   uv run python -m extract.viirs            read every cell's patch -> data/work/viirs_cells.parquet and
                                            viirs_blocks.parquet (every block, lit or not); resumable
   uv run python -m extract.lit_calibration choose LIT_MIN_RADIANCE from towns and rangeland (Task 8)
-  uv run python -m extract.viirs finalize  apply LIT_MIN_RADIANCE -> development.parquet, lit_blocks.parquet
+  uv run python -m extract.viirs finalize  apply LIT_MIN_RADIANCE -> development.parquet (with lit_fraction and
+                                           dev_distance_km), lit_blocks.parquet
 
 Blocks: each patch is 1056 x 1056 pixels at 10 m. The centered 1000 x 1000 window (10 km, the grid spacing)
 is split into 10 x 10 blocks of 100 x 100 pixels; the 28-pixel margins overlap the neighboring cells and are
@@ -27,6 +28,7 @@ import pyarrow.parquet as pq
 
 from extract.parts import combine_parts, pending, write_part
 from extract.sources import REVISIONS, hf_file, read_ranges, with_retries, work_dir
+from sitescout.geo import nearest_km
 
 VIIRS = "Major-TOM/Core-VIIRS-Nighttime-Light"
 BLOCK_PX = 100  # 1 km at 10 m
@@ -236,6 +238,22 @@ def finalize() -> None:
     """)
     (n_lit,) = con.execute(f"select count(*) from read_parquet('{out / 'lit_blocks.parquet'}')").fetchall()[0]
     print(f"LIT_MIN_RADIANCE {LIT_MIN_RADIANCE}: {n_lit} lit blocks -> {out / 'lit_blocks.parquet'}")
+
+    # Distance to development (SPEC.md Definitions): each cell's center to the nearest lit block center in
+    # any cell, its own included. A center sits at the corner between four of its own blocks, so a fully lit
+    # cell still measures about 0.7 km, never 0.
+    dev = pq.read_table(out / "development.parquet")
+    centers = con.execute(
+        f"select d.cell_id, c.lat, c.lon from dev d join read_parquet('{out / 'cells.parquet'}') c using (cell_id) "
+        "order by d.cell_id"
+    ).fetchnumpy()
+    lit = con.execute(f"select lat, lon from read_parquet('{out / 'lit_blocks.parquet'}')").fetchnumpy()
+    km = nearest_km(centers["lat"], centers["lon"], lit["lat"], lit["lon"])
+    if list(centers["cell_id"]) != dev.column("cell_id").to_pylist():
+        raise ValueError("development.parquet and cells.parquet disagree on cell ids")
+    dev = dev.append_column("dev_distance_km", pa.array([round(float(v), 3) for v in km], pa.float64()))
+    pq.write_table(dev, out / "development.parquet", compression="zstd")
+    print(f"dev_distance_km: min {np.nanmin(km):.2f}, median {np.nanmedian(km):.2f}, max {np.nanmax(km):.2f} km")
 
 
 if __name__ == "__main__":
