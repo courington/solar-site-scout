@@ -81,7 +81,7 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 
 ### Phase 3: Data slices
 - [x] Task 5: Extract Colorado's cells and build `regions.json`
-- [ ] Task 6: Store skeleton, fixture store and the `resolve_area` tool
+- [x] Task 6: Store skeleton, fixture store and the `resolve_area` tool
 - [ ] Task 7: Terrain slice: DEM extraction and `filter_terrain`
 
 ### Checkpoint 3: First slice end to end

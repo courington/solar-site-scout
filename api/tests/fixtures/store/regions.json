@@ -1,0 +1,91 @@
+[
+ {
+  "name": "Alamosa",
+  "kind": "county",
+  "rule": "cells whose center is in Alamosa County",
+  "cell_ids": [
+   "416U_919L",
+   "416U_920L",
+   "416U_921L",
+   "416U_922L",
+   "416U_923L"
+  ]
+ },
+ {
+  "name": "Lincoln",
+  "kind": "county",
+  "rule": "cells whose center is in Lincoln County",
+  "cell_ids": [
+   "436U_892L",
+   "436U_893L",
+   "436U_894L",
+   "436U_895L",
+   "436U_896L"
+  ]
+ },
+ {
+  "name": "Mesa",
+  "kind": "county",
+  "rule": "cells whose center is in Mesa County",
+  "cell_ids": [
+   "432U_936L",
+   "432U_937L",
+   "432U_938L",
+   "432U_939L",
+   "432U_940L"
+  ]
+ },
+ {
+  "name": "Weld",
+  "kind": "county",
+  "rule": "cells whose center is in Weld County",
+  "cell_ids": [
+   "450U_898L",
+   "450U_899L",
+   "450U_900L",
+   "450U_901L",
+   "450U_902L"
+  ]
+ },
+ {
+  "name": "eastern Colorado",
+  "kind": "preset",
+  "rule": "fixture: Lincoln and Weld counties",
+  "cell_ids": [
+   "436U_892L",
+   "436U_893L",
+   "436U_894L",
+   "436U_895L",
+   "436U_896L",
+   "450U_898L",
+   "450U_899L",
+   "450U_900L",
+   "450U_901L",
+   "450U_902L"
+  ]
+ },
+ {
+  "name": "San Luis Valley",
+  "kind": "preset",
+  "rule": "fixture: Alamosa County",
+  "cell_ids": [
+   "416U_919L",
+   "416U_920L",
+   "416U_921L",
+   "416U_922L",
+   "416U_923L"
+  ]
+ },
+ {
+  "name": "Western Slope",
+  "kind": "preset",
+  "rule": "fixture: Mesa County",
+  "cell_ids": [
+   "432U_936L",
+   "432U_937L",
+   "432U_938L",
+   "432U_939L",
+   "432U_940L"
+  ]
+ }
+]

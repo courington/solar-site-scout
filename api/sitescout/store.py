@@ -1,0 +1,124 @@
+"""The local store and the per-run cell-set registry. All of the backend's data I/O lives here.
+
+Store: read-only DuckDB views over the store's Parquet files, plus regions.json. One per process.
+CellSets: the cell sets one agent run has made, by id. One per run (SPEC.md, Agent and Tools: cell sets
+by reference), so the model passes short ids around and never cell lists.
+
+Errors meant for the model are AreaError or UnknownCellSet; their messages say what to do instead.
+"""
+
+import difflib
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+
+class StoreError(ValueError):
+    """A request the store can't answer. The message is written for the model to read and act on."""
+
+
+class AreaError(StoreError):
+    pass
+
+
+class UnknownCellSet(StoreError):
+    pass
+
+
+@dataclass(frozen=True)
+class CellSet:
+    cell_set_id: str
+    cell_ids: tuple[str, ...]  # sorted
+    parent_id: str | None
+    applied: str
+
+
+@dataclass
+class CellSets:
+    """The cell sets made during one agent run. Ids are short and sequential: s1, s2, ..."""
+
+    _sets: dict[str, CellSet] = field(default_factory=dict)
+
+    def add(self, cell_ids: Sequence[str], parent_id: str | None, applied: str) -> CellSet:
+        cell_set = CellSet(f"s{len(self._sets) + 1}", tuple(sorted(cell_ids)), parent_id, applied)
+        self._sets[cell_set.cell_set_id] = cell_set
+        return cell_set
+
+    def get(self, cell_set_id: str) -> CellSet:
+        try:
+            return self._sets[cell_set_id]
+        except KeyError:
+            known = ", ".join(self._sets) or "none yet"
+            raise UnknownCellSet(
+                f"No cell set {cell_set_id!r} in this run (sets so far: {known}). "
+                "Use a cell_set_id returned by an earlier tool call, or call resolve_area to start a new set."
+            ) from None
+
+
+def _norm(name: str) -> str:
+    """Case- and space-insensitive form of a region name; a trailing 'County' is ignored."""
+    words = name.casefold().split()
+    if len(words) > 1 and words[-1] == "county":
+        words = words[:-1]
+    return " ".join(words)
+
+
+class Store:
+    """Read-only access to a store directory (data/ in production, tests/fixtures/store/ in tests)."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = Path(data_dir)
+        self._con = duckdb.connect()
+        self._con.execute(f"create view cells as select * from read_parquet('{self.data_dir / 'cells.parquet'}')")
+        self.regions: list[dict[str, Any]] = json.loads((self.data_dir / "regions.json").read_text())
+        self._by_name = {_norm(r["name"]): r for r in self.regions}
+
+    def _query(self, sql: str, params: Sequence[Any] = ()) -> list[tuple]:
+        # A cursor per query: DuckDB connections aren't safe to share across concurrent requests.
+        return self._con.cursor().execute(sql, list(params)).fetchall()
+
+    # ------------------------------------------------------------ areas
+
+    def preset_names(self) -> list[str]:
+        return [r["name"] for r in self.regions if r["kind"] == "preset"]
+
+    def region(self, name: str, county_only: bool = False) -> dict[str, Any]:
+        """A regions.json entry by name. county_only restricts the match to counties."""
+        found = self._by_name.get(_norm(name))
+        if found is not None and (found["kind"] == "county" or not county_only):
+            return found
+        if found is not None:
+            raise AreaError(f"{found['name']!r} is a preset region, not a county: use kind='region'.")
+        close = difflib.get_close_matches(_norm(name), list(self._by_name), n=3, cutoff=0.6)
+        suggestion = f" Closest names: {', '.join(self._by_name[c]['name'] for c in close)}." if close else ""
+        raise AreaError(
+            f"No region or county named {name!r}.{suggestion} Preset regions: {', '.join(self.preset_names())}. "
+            "Counties use their Colorado county name, such as 'Weld'. For anywhere else in Colorado, use kind='bbox'."
+        )
+
+    def all_cell_ids(self) -> list[str]:
+        return [r[0] for r in self._query("select cell_id from cells order by cell_id")]
+
+    def bbox_cell_ids(self, min_lon: float, min_lat: float, max_lon: float, max_lat: float) -> list[str]:
+        """Cells whose center is inside the box or on its edge."""
+        return [
+            r[0]
+            for r in self._query(
+                "select cell_id from cells where lon between ? and ? and lat between ? and ? order by cell_id",
+                (min_lon, max_lon, min_lat, max_lat),
+            )
+        ]
+
+    def center_extent(self, cell_ids: Sequence[str]) -> dict[str, float]:
+        """min/max lat and lon of the cells' centers; empty for no cells."""
+        if not cell_ids:
+            return {}
+        (row,) = self._query(
+            "select min(lat), max(lat), min(lon), max(lon) from cells where cell_id in (select unnest(?))",
+            (list(cell_ids),),
+        )
+        return dict(zip(("min_lat", "max_lat", "min_lon", "max_lon"), map(float, row), strict=True))

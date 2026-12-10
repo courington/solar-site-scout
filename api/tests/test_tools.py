@@ -1,0 +1,184 @@
+"""The agent's tools on the synthetic 20-cell fixture store (tests/fixtures/store/).
+
+Fixture layout: five cells per county in a west-to-east row at one latitude.
+  Alamosa 37.55 N, lon -106.05..-105.57   Lincoln 39.20 N, lon -103.95..-103.47
+  Mesa    39.05 N, lon -108.75..-108.27   Weld    40.45 N, lon -104.75..-104.27
+Presets: eastern Colorado = Lincoln + Weld, San Luis Valley = Alamosa, Western Slope = Mesa.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+from pydantic_ai import Agent, ModelRetry
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    RetryPromptPart,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from sitescout.models import AreaQuery, BBox
+from sitescout.store import CellSets, Store
+from sitescout.tools import ScoutDeps, cell_set, resolve_area, scout_tools
+from tests.fixtures.build_fixture_store import STORE_DIR
+
+pytestmark = pytest.mark.anyio
+
+ALAMOSA = ["416U_919L", "416U_920L", "416U_921L", "416U_922L", "416U_923L"]
+LINCOLN = ["436U_892L", "436U_893L", "436U_894L", "436U_895L", "436U_896L"]
+WELD = ["450U_898L", "450U_899L", "450U_900L", "450U_901L", "450U_902L"]
+
+
+@pytest.fixture(scope="module")
+def store() -> Store:
+    return Store(STORE_DIR)
+
+
+@pytest.fixture
+def deps(store: Store) -> ScoutDeps:
+    return ScoutDeps(store=store, sets=CellSets())
+
+
+def ctx(deps: ScoutDeps) -> SimpleNamespace:
+    """The tools only read ctx.deps, so a bare stand-in for RunContext is enough."""
+    return SimpleNamespace(deps=deps)
+
+
+async def resolve(deps: ScoutDeps, **query):
+    return await resolve_area(ctx(deps), AreaQuery(**query))
+
+
+# ---------------------------------------------------------------- resolve_area
+
+
+async def test_region_preset(deps: ScoutDeps) -> None:
+    summary = await resolve(deps, kind="region", name="eastern Colorado")
+    assert summary.count == 10
+    assert summary.parent_id is None
+    assert "eastern Colorado" in summary.applied
+    assert sorted(deps.sets.get(summary.cell_set_id).cell_ids) == LINCOLN + WELD
+
+
+async def test_county(deps: ScoutDeps) -> None:
+    summary = await resolve(deps, kind="county", name="Alamosa")
+    assert summary.count == 5
+    assert list(deps.sets.get(summary.cell_set_id).cell_ids) == ALAMOSA
+
+
+@pytest.mark.parametrize("name", ["alamosa", "  Alamosa County ", "ALAMOSA"])
+async def test_names_match_loosely(deps: ScoutDeps, name: str) -> None:
+    assert (await resolve(deps, kind="county", name=name)).count == 5
+
+
+async def test_region_kind_also_finds_a_county(deps: ScoutDeps) -> None:
+    assert (await resolve(deps, kind="region", name="Weld")).count == 5
+
+
+async def test_bbox_keeps_cells_whose_center_is_inside(deps: ScoutDeps) -> None:
+    box = BBox(min_lon=-104.0, min_lat=39.0, max_lon=-103.6, max_lat=39.5)  # the three west-most Lincoln cells
+    summary = await resolve(deps, kind="bbox", bbox=box)
+    assert sorted(deps.sets.get(summary.cell_set_id).cell_ids) == ["436U_894L", "436U_895L", "436U_896L"]
+    assert "-104.0" in summary.applied
+
+
+async def test_empty_bbox_is_a_set_of_zero_not_an_error(deps: ScoutDeps) -> None:
+    box = BBox(min_lon=-103.0, min_lat=37.0, max_lon=-102.5, max_lat=37.5)
+    summary = await resolve(deps, kind="bbox", bbox=box)
+    assert summary.count == 0
+    assert summary.stats == {}
+
+
+async def test_all_of_colorado(deps: ScoutDeps) -> None:
+    summary = await resolve(deps, kind="colorado")
+    assert summary.count == 20
+    assert summary.applied == "all of Colorado"
+
+
+async def test_stats_give_the_extent_of_cell_centers(deps: ScoutDeps) -> None:
+    summary = await resolve(deps, kind="county", name="Lincoln")
+    assert summary.stats == {"min_lat": 39.2, "max_lat": 39.2, "min_lon": -103.95, "max_lon": -103.47}
+
+
+async def test_each_call_gets_a_new_set_id(deps: ScoutDeps) -> None:
+    a = await resolve(deps, kind="colorado")
+    b = await resolve(deps, kind="colorado")
+    assert a.cell_set_id != b.cell_set_id
+
+
+# ---------------------------------------------------------------- errors the model can read
+
+
+async def test_unknown_region_suggests_close_names(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry) as err:
+        await resolve(deps, kind="region", name="Eastern Colorad")
+    assert "Eastern Colorad" in str(err.value)
+    assert "eastern Colorado" in str(err.value)
+
+
+async def test_unknown_county_lists_the_presets(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry) as err:
+        await resolve(deps, kind="county", name="Atlantis")
+    assert "San Luis Valley" in str(err.value)
+
+
+async def test_county_kind_does_not_match_a_preset(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry, match="kind='region'"):
+        await resolve(deps, kind="county", name="Western Slope")
+
+
+@pytest.mark.parametrize(("query", "needs"), [({"kind": "region"}, "name"), ({"kind": "bbox"}, "bbox")])
+async def test_missing_argument(deps: ScoutDeps, query: dict, needs: str) -> None:
+    with pytest.raises(ModelRetry, match=needs):
+        await resolve(deps, **query)
+
+
+async def test_inverted_bbox(deps: ScoutDeps) -> None:
+    box = BBox(min_lon=-103.0, min_lat=39.0, max_lon=-104.0, max_lat=39.5)
+    with pytest.raises(ModelRetry, match="min_lon"):
+        await resolve(deps, kind="bbox", bbox=box)
+
+
+def test_unknown_cell_set_id(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry) as err:
+        cell_set(ctx(deps), "s99")
+    assert "s99" in str(err.value)
+    assert "resolve_area" in str(err.value)
+
+
+async def test_cell_set_lookup_returns_the_set(deps: ScoutDeps) -> None:
+    summary = await resolve(deps, kind="county", name="Weld")
+    assert list(cell_set(ctx(deps), summary.cell_set_id).cell_ids) == WELD
+
+
+# ---------------------------------------------------------------- through a real agent run
+
+
+async def test_model_reads_the_error_and_recovers(store: Store) -> None:
+    """A scripted model asks for an unknown region, reads the reply, then asks for a real one."""
+    replies: list[str] = []
+
+    def script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        calls = sum(isinstance(p, ToolCallPart) for m in messages for p in m.parts)
+        if calls == 0:
+            return ModelResponse(parts=[ToolCallPart("resolve_area", {"q": {"kind": "region", "name": "Est CO"}})])
+        if calls == 1:
+            # What the model sees in answer to its first call: the tool's reply to that call id.
+            replies.extend(
+                p.model_response() if isinstance(p, RetryPromptPart) else str(p.content)
+                for p in messages[-1].parts
+                if isinstance(p, RetryPromptPart | ToolReturnPart)
+            )
+            return ModelResponse(parts=[ToolCallPart("resolve_area", {"q": {"kind": "region", "name": "Weld"}})])
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(FunctionModel(script), deps_type=ScoutDeps, toolsets=[scout_tools])
+    deps = ScoutDeps(store=store, sets=CellSets())
+    result = await agent.run("find cells", deps=deps)
+    assert result.output == "done"
+    assert len(replies) == 1
+    assert "No region or county named 'Est CO'" in replies[0]
+    assert "Traceback" not in replies[0]
+    assert list(deps.sets.get("s1").cell_ids) == WELD  # the failed call made no set; the second made s1
