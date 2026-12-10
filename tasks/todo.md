@@ -168,13 +168,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Extraction step 2. Read each cell's DEM GeoTIFF, compute the terrain statistics with `terrain.py`, and write `data/work/terrain.parquet`. The extraction resumes from where it stopped. Add `store.filter_terrain` and the `filter_terrain` tool. Check that the "flat" default (5°, 0.6) keeps the Eastern Plains and drops the Front Range, and record the result in `thresholds.py`.
 
 **Acceptance criteria:**
-- [ ] Every Colorado cell has terrain statistics or a recorded reason it doesn't (for example, low `valid_fraction`)
-- [ ] `filter_terrain` on the fixture store keeps exactly the expected ids and chains through `parent_id`
-- [ ] The "flat" default check is written into `thresholds.py` with the cells used
+- [x] Every Colorado cell has terrain statistics or a recorded reason it doesn't (for example, low `valid_fraction`)
+- [x] `filter_terrain` on the fixture store keeps exactly the expected ids and chains through `parent_id`
+- [x] The "flat" default check is written into `thresholds.py` with the cells used
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_tools.py tests/test_extract_dem.py`
-- [ ] Recorded-patch test (skips without fixtures): DEM within 30 m of a USGS spot height in the cell
+- [x] Tests pass: `cd api && uv run pytest tests/test_tools.py tests/test_extract_dem.py`
+- [x] Recorded-patch test (skips without fixtures): DEM within 30 m of a USGS spot height in the cell
 - [ ] Manual check: Checkpoint 3's spot-check
 
 **Dependencies:** Task 6
@@ -189,8 +189,8 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Medium
 
 ## Checkpoint 3: First slice end to end
-- [ ] Terrain statistics extracted for every Colorado cell
-- [ ] `resolve_area` → `filter_terrain` works on the real store from a Python shell
+- [x] Terrain statistics extracted for every Colorado cell (2,676 of 2,676, no notes)
+- [x] `resolve_area` → `filter_terrain` works on the real store from a Python shell (Colorado 974 of 2,676 flat; eastern Colorado 817 of 996)
 - [ ] Three cells (one plains, one foothills, one mountain) spot-checked against USGS topo
 - [ ] Owner reviews before the other slices
 

@@ -3,8 +3,11 @@
 import datetime as dt
 import json
 import os
+import re
+import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -67,3 +70,44 @@ def census_counties(cache: Path) -> tuple[dict[str, Any], dict[str, str]]:
     cache.write_bytes(raw)
     record_path.write_text(json.dumps(record, indent=2))
     return geojson, record
+
+
+def shard_from_url(url: str) -> str:
+    """A metadata parquet_url ('.../resolve/main/images/part_02539.parquet') -> its path in the repo."""
+    m = re.search(r"/resolve/[^/]+/(.+)$", url)
+    if not m:
+        raise ValueError(f"unexpected parquet_url: {url}")
+    return m.group(1)
+
+
+def read_rows(repo: str, shard: str, rows: list[int], columns: list[str]) -> list[dict[str, Any]]:
+    """Rows of a one-row-per-row-group shard at the pinned revision, fetching only the named columns.
+
+    One open file per shard, so its footer is read once; each row is one range read per column.
+    """
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfFileSystem  # extract group only
+
+    fs = HfFileSystem()
+    with fs.open(f"datasets/{repo}@{REVISIONS[repo]}/{shard}", "rb", block_size=1 << 20) as f:
+        pf = pq.ParquetFile(f)
+        out = []
+        for row in rows:
+            if pf.metadata.row_group(row).num_rows != 1:
+                raise ValueError(f"{shard} row group {row} has {pf.metadata.row_group(row).num_rows} rows; expected 1")
+            out.append(pf.read_row_group(row, columns=columns).to_pylist()[0])
+        return out
+
+
+def with_retries[T](fn: Callable[[], T], attempts: int = 4, first_wait_s: float = 2.0) -> T:
+    """Call fn, retrying with exponential backoff (rate limits and dropped range reads)."""
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as e:
+            if attempt == attempts - 1:
+                raise
+            wait = first_wait_s * 2**attempt
+            print(f"  retrying in {wait:.0f}s after {type(e).__name__}: {e}")
+            time.sleep(wait)
+    raise AssertionError("unreachable")

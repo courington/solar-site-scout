@@ -133,3 +133,36 @@ class Store:
             (list(cell_ids),),
         )
         return dict(zip(("min_lat", "max_lat", "min_lon", "max_lon"), map(float, row), strict=True))
+
+    # ------------------------------------------------------------ filters
+
+    def filter_terrain(
+        self,
+        cell_ids: Sequence[str],
+        max_slope_p90_deg: float,
+        min_flat_fraction: float,
+        min_south_fraction: float | None = None,
+    ) -> tuple[list[str], int]:
+        """(kept cell ids, cells dropped for having no terrain statistics)."""
+        rows = self._query(
+            """
+            select cell_id,
+                   slope_p90_deg is null as no_data,
+                   coalesce(
+                       slope_p90_deg <= $2 and flat_fraction >= $3 and ($4 is null or south_fraction >= $4), false
+                   ) as keep
+            from cells where cell_id in (select unnest($1))
+            order by cell_id
+            """,
+            (list(cell_ids), max_slope_p90_deg, min_flat_fraction, min_south_fraction),
+        )
+        return [r[0] for r in rows if r[2]], sum(1 for r in rows if r[1])
+
+    def field_stats(self, cell_ids: Sequence[str], fields: Sequence[str]) -> dict[str, float]:
+        """min, median and max of each field over the cells, as '<field>_min' etc.; empty for no cells."""
+        if not cell_ids:
+            return {}
+        cols = ", ".join(f"min({f}), median({f}), max({f})" for f in fields)
+        (row,) = self._query(f"select {cols} from cells where cell_id in (select unnest(?))", (list(cell_ids),))
+        names = [f"{f}_{s}" for f in fields for s in ("min", "median", "max")]
+        return {n: round(float(v), 4) for n, v in zip(names, row, strict=True) if v is not None}

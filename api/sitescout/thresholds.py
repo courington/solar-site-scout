@@ -22,9 +22,19 @@ STATE_LINE_TOLERANCE_DEG = 0.01
 # ---------------------------------------------------------------- terrain
 
 # Source: SPEC.md Definitions, "Flat". sitescout's screening default, not an engineering standard;
-# the agent states the threshold it used. To be checked on plains vs Front Range cells in Task 7.
+# the agent states the threshold it used. Checked in Task 7 (2026-12-10) on the real store, applied as
+# slope_p90_deg <= 5.0 and flat_fraction >= 0.6:
+#   eastern Colorado preset                     817 / 996 cells kept (82%)
+#   San Luis Valley preset                       55 / 187 kept (29%; the counties include mountain edges)
+#   Front Range mountains (all 29 cells of Clear Creek, Gilpin, Teller)   0 / 29 kept; their slope_p90_deg
+#     runs 14.2 (433U_913L, Teller) to 36.3 (441U_908L, Clear Creek)
+#   all of Colorado                             974 / 2,676 kept (36%)
+# The default keeps the Eastern Plains and drops the Front Range, as intended.
 FLAT_MAX_DEG = 5.0
 # Source: SPEC.md Definitions, "Flat" (flat_fraction >= 0.6 unless the user gives a number).
+# Task 7 note: with slope_p90_deg <= 5.0, at least 90% of a cell is at or under 5 degrees, so this limit
+# can't bind at the default; every cell kept above has flat_fraction >= 0.90. It matters only when a
+# question raises the slope limit.
 FLAT_MIN_FRACTION = 0.6
 # Source: SPEC.md Definitions, south_fraction (only pixels at least this steep have a meaningful aspect).
 SOUTH_MIN_SLOPE_DEG = 2.0
