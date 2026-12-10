@@ -300,7 +300,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Verification:**
 - [x] Tests pass: `cd api && uv run pytest tests/test_tools.py`
 - [x] Manual check: each kept fragment's thumbnail visibly shows panels (feeds Manual check 3)
-  - First pass by Claude on the true-color contact sheet, recorded in `VISUAL_CHECK`; owner to confirm in Manual check 3.
+  - First pass by Claude on the true-color contact sheet, recorded in `VISUAL_CHECK`; the owner confirmed the 4 picks on 2026-12-10. Manual check 3 still checks the top 5 matches per site.
 
 **Dependencies:** Task 11 (the research part can start any time after Task 1)
 
