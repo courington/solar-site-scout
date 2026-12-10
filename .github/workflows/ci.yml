@@ -1,0 +1,41 @@
+# Offline checks on every push and pull request: lint and tests, no provider keys,
+# no dataset downloads. Live evals run in a separate workflow (Task 18).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no floating major tag is published)
+        with:
+          working-directory: api
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+
+      - name: Install (dev group only; extract isn't needed offline)
+        run: uv sync --locked
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest

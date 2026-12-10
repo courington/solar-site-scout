@@ -64,15 +64,15 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 ## Task List
 
 ### Phase 1: Risk probe
-- [ ] Task 1: Probe the four Major TOM datasets and answer Open Questions 1–6
+- [x] Task 1: Probe the four Major TOM datasets and answer Open Questions 1–6
 
 ### Checkpoint 1: Probe review (stop)
-- [ ] Open Questions 1–6 answered in `SPEC.md` with sources
-- [ ] Go/revise decision on the plan; Decision 3 (vegetation) confirmed or the fallback taken
-- [ ] Decide whether recorded fixtures can be committed (Open Question 3)
+- [x] Open Questions 1–6 answered in `SPEC.md` with sources
+- [x] Plan kept; four spec changes accepted; Decision 3 confirmed (2026-12-09)
+- [ ] Open Question 3: fixtures stay git-ignored; owner is asking the Major TOM maintainers on 2026-12-10; answer needed by Checkpoint 4
 
 ### Phase 2: Foundation
-- [ ] Task 2: Repository scaffold, Makefile and offline CI
+- [x] Task 2: Repository scaffold, Makefile and offline CI
 - [ ] Task 3: Core Pydantic models and thresholds module
 - [ ] Task 4: Pure geo and terrain math with synthetic tests
 
@@ -142,14 +142,16 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Cell ids don't join across datasets (Open Question 1) | High | Task 1 tests the join on real rows. Fallback: join on nearest cell center using SigLIP `centre_lat`/`centre_lon` and the VIIRS `bbox`. |
-| No way to find Colorado's DEM/S2L2A rows without scanning shards (Open Question 2) | High | Task 1 tries the `metadata` subset first, then Parquet row-group statistics. Last resort: stream the shards once on Modal, keep only Colorado rows, and accept a one-off cost, recorded before running. |
-| S2L2A too large or slow to read even by column (Decision 3) | Med | Task 1 measures bytes per patch for B04/B08/`cloud_mask`. The spec's fallback drops vegetation and lists it under `not_evaluated`. |
+| Cell ids don't join across datasets (Open Question 1) | Retired | Task 1: all 2,676 cells join on the stripped id. |
+| No way to find Colorado's rows without scanning shards (Open Question 2) | Retired | Task 1: metadata files and the VIIRS index locate every row; SigLIP needs two whole files (2 GB). |
+| S2L2A read is 11 GB for Colorado (measured in Task 1) | Low | Resumable extraction on Modal or overnight; product chosen from metadata; empty products skipped without a read. |
 | Share-alike or "all rights reserved" terms rule out a public store or demo (Open Question 3) | High | Nothing derived is committed or served until settled; CI uses a synthetic store. Ask the Major TOM maintainers if the cards don't settle it. Worst case: publish the code only, and the demo serves statistics under CC BY-SA with attribution. |
 | Hugging Face rate limits or flaky range reads during extraction | Med | Resumable per-dataset extraction (Architecture Decision 4), pinned revisions, retries with backoff. |
 | Small models call tools unreliably or drift from the evidence | Med | Deterministic ranking and the output validator limit the damage; Task 18 compares several models and can pick a larger one if the cost target allows. |
 | Live evals in CI overspend | Med | $1 cap per run through the same spend guard as the API, path-filtered triggers, offline tests on every push. |
 | Modal cold start with DuckDB and a 200 MB Volume blows the latency budget | Low | Open the store once per container; measure cold and warm latency in Task 21; keep one warm container if p95 needs it (cost noted). |
+| Winter imagery (24% of cells) skews NDVI and similarity | Med | Season carried in evidence and summaries; at least two winter cells in Manual check 1. |
+| Mixed nighttime-light years (2016–2023) blur "lit" across cells | Med | `viirs_year` in evidence; `LIT_MIN_RADIANCE` calibrated across years; a single 2024 layer stays deferred. |
 | A reference site's imagery predates the plant | Low | Task 12 records the imagery date against the in-service year and drops references that fail. |
 
 ## Parallelization

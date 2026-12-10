@@ -81,15 +81,59 @@ The repository with the grid code, [ESA-PhiLab/Major-TOM](https://github.com/ESA
   - The card says the embeddings can be analyzed "together with the output of the text encoder," but shows no text-search code.
 - **Grid** ([repository](https://github.com/ESA-PhiLab/Major-TOM)): the default spacing is 10 km, and a `Grid(dist)` class builds grids at other spacings.
 
-**Inferred, not stated (to confirm in Task 1):**
+**Inferred, not stated (checked in Task 1; see Probe Results for what held):**
 
 - SigLIP has about 9 fragments per cell: the example `pixel_bbox` offsets are 0, 342 and 684 (a 3 × 3 layout), and 20.3M rows over 2.25M cells is about 9.
 - Colorado is about 2,700 cells (about 270,000 km² over 10 km spacing). From the whole-dataset sizes, its slices are roughly 1.4 GB of DEM, under 100 MB of SigLIP embeddings, and a few GB of S2L2A if only B04, B08 and `cloud_mask` are read.
 - VIIRS at 10 m is resampled. The native annual VNL product is much coarser (EOG publishes it at 15 arc-seconds, about 460 m), so 1 km blocks lose little.
 
-**Still open** (see Open Questions): the grid-ID mapping between datasets (`990D_37L` vs `MT10_696D_231L`), how to find Colorado's rows in DEM, S2L2A and SigLIP without scanning whole datasets, the embedding dimension, what share-alike requires of a public demo, and the exact attribution wording.
+**Still open after Task 1** (see Open Questions): what share-alike requires of a public demo, and the exact attribution wording.
 
 **Task 1 is the risk-first probe,** in the place Saka Wilderness gave its first live Mapbox tile fetch: before any agent code, `api/scripts/probe_major_tom.py` lists Colorado's cells from the VIIRS index, reads one DEM patch, one S2L2A patch's B04, B08 and `cloud_mask`, one VIIRS patch and that cell's SigLIP rows, and records the answers to Open Questions 1–6 in this spec. If a format, size or license answer breaks the plan, it shows up before anything is built on it.
+
+### Probe Results (Task 1, run 2026-12-09)
+
+Source: `api/scripts/probe_major_tom.py` at the revisions below, probe cell `436U_896L` (nearest Limon). The script writes the full numbers to `api/tests/fixtures/recorded/probe_report.json` (git-ignored). A run takes about 2 minutes and reads about 1.4 GB, almost all of it one SigLIP embedding column.
+
+| Dataset | Pinned revision |
+|---|---|
+| Core-DEM | `4786b8bf0fd94da0856ba9ccbf15e91e5a91c76d` |
+| Core-VIIRS-Nighttime-Light | `af5cda33f6bab068ab7f07439917945c2da2127f` |
+| Core-S2L2A | `b7612203f1c2c3918558afc67b4dffe9279900f6` |
+| Core-S2RGB-SigLIP | `7bca9c6ddcdfcec5dfa6d0cdbcd5334ab2829e12` |
+
+**Colorado's cells.** 2,676 cells have `admin:state = 'Colorado'` in the VIIRS index (2,680 rows; 4 cells appear in two years). Every one joins to Core-DEM, Core-S2L2A and SigLIP. By comparison, 2,666 DEM cell centers fall inside the state's bounding box. The two sets differ only at the borders; Accepted Change 4 sets the rule.
+
+**Locating rows (no bulk download needed):**
+
+- **Core-DEM and Core-S2L2A** each have a `metadata.parquet` (62 MB and 173 MB) that maps `grid_cell` to `parquet_url` and `parquet_row`. Their shards hold one row per row group, so one patch is one row-group read of only the needed columns. Colorado sits in 50 DEM shards and 52 S2L2A shards.
+- **VIIRS** patches are GeoTIFFs stored uncompressed inside per-year zip files (up to 4.5 GB each). `INDEX.parquet`'s `offset` points straight at the TIFF bytes and `size` is its length, so one patch is one HTTP range read (150–300 KB).
+- **SigLIP** file names follow S2L2A shard numbers (`part_03001-03100.parquet` covers S2 shards 3001–3100). Colorado is in two files. Each file is one row group with no page index, so the embedding column is read whole: about 0.92 GB per file.
+
+**Colorado extraction size** (exact, from Parquet footers): DEM 1.29 GB; S2L2A B04, B08 and `cloud_mask` 11.0 GB (the spec estimated "a few GB"); VIIRS 0.56 GB; SigLIP 2.0 GB. About 15 GB in all, read once.
+
+**Formats:**
+
+- **DEM:** single-band float32 GeoTIFF, 356 × 356 at 30 m, in the cell's UTM zone (EPSG:326xx; the probe cell is EPSG:32613). Nodata is −32767 and is set in the file. It opens directly in rasterio. The probe cell's elevations run 1,617–1,750 m (median 1,692 m), consistent with Limon's published elevation of about 1,640 m.
+- **S2L2A:** each band is a single-band uint16 GeoTIFF in the cell's UTM zone; B04 and B08 are 1068 × 1068 at 10 m. `cloud_mask` is a GeoTIFF of the same grid where 0 is clear. **The DN offset depends on the processing baseline in `product_id`:** baselines 04.00–05.09 carry the +1000 BOA offset (darkest pixels never below about 1,020 DN). Baselines 02.xx and Major TOM's reprocessed `N9999` products carry none (darkest pixels down to 1 and 250 DN respectively). Rule: reflectance = (DN − 1000) / 10000 when 400 ≤ baseline < 9999, else DN / 10000. Applied that way, the probe cell's NDVI over clear pixels runs −0.52 to 0.94 (median 0.36).
+- **S2L2A quality:** of Colorado's 2,683 products, 31 are empty (all-zero bands). The metadata `nodata` column flags them as 1.0, so they're found without reading pixels. 104 are more than half cloud. 7 cells have two products, so the extraction can choose the better one from metadata.
+- **S2L2A season:** imagery dates span 2016–2023, and 24% of Colorado's products are from December to February (see Changes Accepted at Checkpoint 1).
+- **VIIRS:** single-band float32 GeoTIFF, 1056 × 1056 at 10 m in UTM, with no nodata value. The probe cell's radiance runs 0.22–136 nW/cm²/sr (median 0.32), with Limon the bright spot.
+- **VIIRS years:** each cell has **one** annual composite, from a single year between 2016 and 2023: 2016 (55 cells), 2018 (87), 2019 (562), 2020 (554), 2021 (467), 2022 (541), 2023 (414). No Colorado cell has 2024 (see Changes Accepted at Checkpoint 1).
+- **SigLIP:** 1,152-dimension float32 embeddings, not L2-normalized (norms about 19–20). There are 9 fragments per cell in a 3 × 3 layout (`pixel_bbox` offsets 0, 342, 684); 3 of the 1,455 Colorado cells in the probed file have 36. Every cell has a single date, and the probe cell's SigLIP timestamp matches its S2L2A product, so similarity and vegetation share one imagery date. Colorado's matrix is about 24,100 × 1,152 float32, about 111 MB, under Decision 4's 150 MB estimate.
+
+**Counties (`admin:district`).** It holds county names. 63 of Colorado's 64 counties appear; Broomfield (the smallest) contains no cell center. 6 border cells carry Wyoming counties (Laramie 3, Carbon 2, Sweetwater 1).
+
+**Licenses as stated on the cards.** DEM, S2L2A and SigLIP are tagged `cc-by-sa-4.0`, VIIRS `cc-by-4.0`. The DEM card adds the Copernicus WorldDEM-30 notice ending "all rights reserved". None of the cards says how share-alike applies to derived statistics, so Open Question 3 stays open.
+
+### Changes Accepted at Checkpoint 1 (2026-12-09)
+
+The probe found four things that changed the spec. The owner accepted all four as proposed, and they are applied in Extraction, Definitions, the core models, the API example, Frontend Behavior, Manual checks, Limitations and Decision 3.
+
+1. **Nighttime light is not one 2024 layer.** Each cell has its own year (2016–2023, mostly 2019–2023). *Accepted:* use each cell's composite (the later one where there are two). Add `viirs_year` to the store and to `DevelopmentEvidence`, and replace `ScoutResponse.data.viirs_year` with the year range. Calibrate `LIT_MIN_RADIANCE` (Task 8) across years. Reword the Limitations line to "an annual median from one year between 2016 and 2023, which varies by cell". Open Question 11 falls away. *Alternative:* fetch EOG's annual VNL 2024 directly. That is outside Major TOM, needs registration and adds a dataset (an ask-first change), so it stays deferred unless chosen.
+2. **A quarter of the imagery is winter.** 24% of products are December–February, when snow lowers NDVI and changes how a cell looks to SigLIP. *Accepted:* keep the values, add `imagery_season` ("winter" for December–February) to `VegetationEvidence` and `SimilarityEvidence`, show it on the evidence card, and have `filter_vegetation` count winter cells in its summary so the agent can say so. Manual check 1 includes at least two winter cells.
+3. **S2L2A is 11 GB for Colorado, not a few GB.** Decision 3 still holds: it is a one-time read of only three columns. *Accepted:* run the S2 step as a Modal function or locally overnight, resumable (plan Architecture Decision 4). Choose the product per cell from metadata (lowest `nodata`, then lowest `cloud_cover`). Treat empty products as null vegetation.
+4. **Which cells, and their counties.** *Accepted:* Colorado's cells are exactly those with `admin:state = 'Colorado'` (2,676), and Extraction step 1 drops its bounding-box alternative. Take `county` from `admin:district`, except the 6 border cells labeled with Wyoming counties, which get their Colorado county from US Census county outlines (public domain) by cell center. Broomfield stays out of `regions.json`, since no cell is in it. `regions.json` then has 63 counties.
 
 ## Extraction and the Local Store
 
@@ -97,10 +141,10 @@ The full datasets are terabytes, and nothing at request time touches Hugging Fac
 
 **Steps**
 
-1. **Colorado's cells.** Read VIIRS `INDEX.parquet`, keep rows whose `admin:state` is Colorado or whose `bbox` meets Colorado's bounding box (37.0–41.0°N, 102.05–109.05°W), and normalize their ids to the dataset-neutral `cell_id` (Open Question 1). The result is `cells.parquet`: one row per cell with `cell_id`, center lat/lon, footprint polygon, and `county` (from `admin:district`, if Task 1 confirms it holds counties).
+1. **Colorado's cells.** Read VIIRS `INDEX.parquet` and keep the cells whose `admin:state` is Colorado (2,676), with no bounding-box alternative. Normalize ids to `cell_id` by removing the `MT10_` prefix (Open Question 1). The result is `cells.parquet`: one row per cell with `cell_id`, center lat/lon (from DEM `metadata.parquet`), footprint polygon, and `county`. `county` comes from `admin:district`, except the 6 border cells labeled with Wyoming counties (Laramie, Carbon, Sweetwater), which take the Colorado county containing their center from US Census county outlines (public domain), using `geo.py`'s point-in-polygon.
 2. **Terrain.** For each cell, read its `DEM` GeoTIFF, mask −32767, and compute slope and aspect per pixel with Horn's 3 × 3 method in the cell's UTM grid (30 m pixels, so no geodesic correction). Store the statistics in Definitions, not the raster.
-3. **Development.** For each cell, read the latest year's VIIRS patch (2024), average to 1 km blocks, and store each cell's radiance statistics plus every block at or above `LIT_MIN_RADIANCE` in `lit_blocks.parquet` (block center lat/lon and radiance).
-4. **Vegetation.** For each cell, read B04, B08 and `cloud_mask` from S2L2A, compute NDVI over clear pixels, and store the statistics with `product_datetime` and the clear-pixel fraction.
+3. **Development.** For each cell, read its VIIRS annual composite (one year between 2016 and 2023; where a cell has two, the later one) with one range read into the year's zip, average to 1 km blocks, and store each cell's radiance statistics and `viirs_year`, plus every block at or above `LIT_MIN_RADIANCE` in `lit_blocks.parquet` (block center lat/lon, radiance and year).
+4. **Vegetation.** For each cell, choose its S2L2A product from `metadata.parquet` (lowest `nodata`, then lowest `cloud_cover`, for the 7 cells with two). A product whose metadata `nodata` is 0.99 or more is empty and gives null vegetation without being read. Otherwise read B04, B08 and `cloud_mask`, convert DN to reflectance with the per-baseline offset rule (Probe Results), compute NDVI over clear pixels, and store the statistics with `product_datetime`, season and the clear-pixel fraction. This step reads about 11 GB, so it runs resumably, as a Modal function or locally overnight.
 5. **Embeddings.** Copy Colorado's SigLIP rows (`unique_id`, `cell_id`, `embedding`, `pixel_bbox`, fragment center, `timestamp`, `product_id`) to `embeddings.parquet`, L2-normalized.
 6. **Reference sites.** Build `reference_sites.json` by hand: a short list of operating Colorado utility-scale solar plants with coordinates and in-service year from a public source (EIA-860 is the likely one; Open Question 8). For each, record the fragment that contains it and whether that fragment's imagery postdates the plant's in-service year.
 7. **Build `sitescout.duckdb`** with views over the Parquet files, and write `manifest.json`: source dataset revisions (Hugging Face commit hashes), years, row counts, and run date.
@@ -113,7 +157,7 @@ The full datasets are terabytes, and nothing at request time touches Hugging Fac
 | `lit_blocks.parquet` | tens of thousands | `cell_id`, `lat`, `lon`, `radiance` for 1 km blocks at or above `LIT_MIN_RADIANCE` |
 | `embeddings.parquet` | ~25,000 | one row per SigLIP fragment |
 | `reference_sites.json` | ~10 | known solar plants with coordinates, in-service year and their fragment |
-| `regions.json` | ~70 | named areas: Colorado's counties and a few presets ("eastern Colorado," "San Luis Valley," "Western Slope"), each a list of `cell_id`s, with the rule that built it |
+| `regions.json` | ~66 | named areas: 63 of Colorado's 64 counties (Broomfield contains no cell center) and a few presets ("eastern Colorado," "San Luis Valley," "Western Slope"), each a list of `cell_id`s, with the rule that built it |
 | `sitescout.duckdb` | — | views and indexes over the above; DuckDB's `vss` extension or a plain numpy matrix for vector search (Decision 4) |
 | `manifest.json` | — | source revisions, years, counts, extraction date |
 
@@ -125,10 +169,10 @@ All computed in `extract` or in `tools`. The model never computes a number.
 
 - **Slope statistics per cell** (over valid pixels): `slope_mean_deg`, `slope_p90_deg`, `flat_fraction` (share of pixels at or under `FLAT_MAX_DEG`, 5°), `south_fraction` (share of pixels with slope ≥ 2° and aspect 135–225°), `elevation_mean_m`, `valid_fraction`.
 - **"Flat"** in a question maps to `slope_p90_deg ≤ FLAT_MAX_DEG` and `flat_fraction ≥ 0.6` unless the user gives a number. 5° is `sitescout`'s default for screening, not an engineering standard; the agent states the threshold it used.
-- **Radiance statistics per cell:** `radiance_mean`, `radiance_p95` (nW/cm²/sr, from the 2024 `median` layer), `lit_fraction` (share of 1 km blocks at or above `LIT_MIN_RADIANCE`).
-- **Lit block:** a 1 km block whose mean radiance is at or above `LIT_MIN_RADIANCE`. The value is set in Task 8 so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland does not. It is recorded with its evidence in `thresholds.py`.
+- **Radiance statistics per cell:** `radiance_mean`, `radiance_p95` (nW/cm²/sr, from the cell's annual `median` composite), `viirs_year` (the composite's year, 2016–2023), `lit_fraction` (share of 1 km blocks at or above `LIT_MIN_RADIANCE`).
+- **Lit block:** a 1 km block whose mean radiance is at or above `LIT_MIN_RADIANCE`. The value is set in Task 8 so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland does not. It is calibrated across cells from all years present (2016–2023), and recorded with its evidence in `thresholds.py`.
 - **Distance to development:** the haversine distance from a cell's center to the nearest lit block center in any cell, `dev_distance_km`. A cell containing a lit block has its own distance (the nearest block, possibly under 1 km), not zero.
-- **NDVI statistics per cell** (clear pixels only): `ndvi_median`, `dense_veg_fraction` (share of clear pixels with NDVI ≥ `DENSE_VEG_NDVI`, 0.5 to start), `clear_fraction`, `imagery_date`. A cell with `clear_fraction` under 0.5 has null vegetation values.
+- **NDVI statistics per cell** (clear pixels only): `ndvi_median`, `dense_veg_fraction` (share of clear pixels with NDVI ≥ `DENSE_VEG_NDVI`, 0.5 to start), `clear_fraction`, `imagery_date`, `imagery_season` (meteorological; December–February is winter). A cell with `clear_fraction` under 0.5, or whose product is empty, has null vegetation values. Winter values are kept, not nulled: snow lowers NDVI, so the season travels with every value and the agent mentions it when a candidate's imagery is winter.
 - **"Unforested":** `dense_veg_fraction ≤ 0.2`. NDVI can't separate forest from irrigated cropland or a green pasture, so the agent words this as "little dense vegetation," never "no forest."
 - **Similarity:** cosine similarity between L2-normalized SigLIP embeddings. A cell's score is its best fragment's score against the reference, and the fragment is returned as evidence.
 - **Distance between cells:** haversine between cell centers, in km.
@@ -148,7 +192,7 @@ Every threshold above lives in `api/sitescout/thresholds.py` with a comment citi
 |---|---|---|---|
 | `resolve_area` | `AreaQuery` | `CellSetSummary` | A county, a preset region, a bounding box, or "all of Colorado." No geocoding service in V1 (Decision 5). |
 | `filter_terrain` | `TerrainFilter` | `CellSetSummary` | Max slope (p90), min flat fraction, optional south-facing minimum |
-| `filter_vegetation` | `VegetationFilter` | `CellSetSummary` | Max dense-vegetation fraction. Cells with null NDVI are dropped and counted in `dropped_no_data`. |
+| `filter_vegetation` | `VegetationFilter` | `CellSetSummary` | Max dense-vegetation fraction. Cells with null NDVI are dropped and counted in `dropped_no_data`. `stats` includes `winter_imagery_cells`, the kept cells whose imagery is from December–February. |
 | `filter_development` | `DevelopmentFilter` | `CellSetSummary` | Max (and optional min) `dev_distance_km` |
 | `find_similar` | `SimilarityQuery` | `SimilarityResult` | Reference is a known site from `reference_sites.json`, a `cell_id`, or a lat/lon. Text queries are a stretch goal (below). |
 | `measure_distance` | `DistanceQuery` | `DistanceResult` | Between two cells, or a cell and a lat/lon |
@@ -164,6 +208,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, model_validator
 
 CellId = Annotated[str, Field(pattern=r"^\d+[UD]_\d+[LR]$")]  # normalized form; confirmed in Task 1
+Season = Literal["winter", "spring", "summer", "autumn"]       # meteorological: Dec–Feb is winter
 Lat = Annotated[float, Field(ge=37.0, le=41.0)]                # V1 is Colorado only
 Lon = Annotated[float, Field(ge=-109.05, le=-102.05)]
 
@@ -257,20 +302,23 @@ class TerrainEvidence(BaseModel):
 
 class DevelopmentEvidence(BaseModel):
     dev_distance_km: float
-    radiance_mean: float               # nW/cm²/sr, VIIRS annual median, 2024
+    radiance_mean: float               # nW/cm²/sr, VIIRS annual median for viirs_year
     lit_fraction: float
+    viirs_year: int                    # 2016–2023; each cell has one year (Task 1)
 
 class VegetationEvidence(BaseModel):
     ndvi_median: float | None
     dense_veg_fraction: float | None
     clear_fraction: float
     imagery_date: str                  # ISO date of the Sentinel-2 acquisition
+    imagery_season: Season             # 24% of Colorado's images are winter (Task 1)
 
 class SimilarityEvidence(BaseModel):
     reference: str
     score: float                       # cosine, -1..1
     fragment_id: str
     fragment_imagery_date: str
+    fragment_imagery_season: Season
 
 class CellEvidence(BaseModel):
     cell_id: CellId
@@ -383,8 +431,8 @@ Response (`ScoutResponse`, abridged):
         "evidence": {
           "cell_id": "<cell id>", "lat": 38.9, "lon": -103.4, "county": "<county>",
           "terrain": { "slope_mean_deg": 1.1, "slope_p90_deg": 1.9, "flat_fraction": 0.94, "south_fraction": 0.21, "elevation_mean_m": 1650.0 },
-          "development": { "dev_distance_km": 3.2, "radiance_mean": 0.6, "lit_fraction": 0.02 },
-          "vegetation": { "ndvi_median": 0.21, "dense_veg_fraction": 0.04, "clear_fraction": 0.98, "imagery_date": "2023-06-14" },
+          "development": { "dev_distance_km": 3.2, "radiance_mean": 0.6, "lit_fraction": 0.02, "viirs_year": 2021 },
+          "vegetation": { "ndvi_median": 0.21, "dense_veg_fraction": 0.04, "clear_fraction": 0.98, "imagery_date": "2023-06-14", "imagery_season": "summer" },
           "similarity": null
         }
       }
@@ -397,7 +445,7 @@ Response (`ScoutResponse`, abridged):
     { "tool": "filter_terrain", "input": { "max_slope_p90_deg": 5.0, "min_flat_fraction": 0.6 }, "result_count": 431, "ms": 3 }
   ],
   "usage": { "model": "<model id>", "requests": 6, "input_tokens": 9800, "output_tokens": 900, "cost_usd": 0.006, "latency_ms": 6400 },
-  "data": { "dem": "Core-DEM@<revision>", "viirs_year": 2024, "s2l2a": "Core-S2L2A@<revision>", "siglip": "Core-S2RGB-SigLIP@<revision>" },
+  "data": { "dem": "Core-DEM@<revision>", "viirs_years": "2016–2023", "s2l2a": "Core-S2L2A@<revision>", "siglip": "Core-S2RGB-SigLIP@<revision>" },
   "cached": false
 }
 ```
@@ -420,7 +468,7 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 - **While running:** the panel shows the steps as they appear in the response (V1 waits for the full response; streaming steps is deferred) and a spinner with elapsed seconds.
 - **Interpretation first:** the panel opens with how the agent read the question: area, constraints and anything not evaluated, above the candidates.
 - **Map:** the cell grid is drawn faintly; the requested area is outlined; candidates are filled in one sequential hue by rank with their rank number. Lit blocks are an optional layer. No red, amber or green, and nothing labeled "good" or "suitable."
-- **Candidate list and evidence card:** each row shows rank, county and score. Clicking a row or a cell opens its evidence card: slope p90 and flat fraction, distance to the nearest lit area, dense-vegetation fraction with the imagery date, similarity score and reference (when used), the agent's reasoning, and the score's terms as small bars. Hover links list and map both ways.
+- **Candidate list and evidence card:** each row shows rank, county and score. Clicking a row or a cell opens its evidence card: slope p90 and flat fraction, distance to the nearest lit area with the nighttime-light year, dense-vegetation fraction with the imagery date and season, similarity score and reference (when used), the agent's reasoning, and the score's terms as small bars. Hover links list and map both ways.
 - **Steps:** a collapsible list of tool calls with inputs and the number of cells kept.
 - **Usage line:** model, cost and seconds for the answer ("$0.006 · 6.4 s · Haiku 5.5").
 - **Always visible:**
@@ -645,7 +693,7 @@ agent = Agent(model, deps_type=ScoutDeps, output_type=SiteScoutAnswer, toolsets=
 **Evals (live):** see Evals.
 
 **Manual checks (before marking done; recorded in this spec):**
-1. **Store sanity:** spot-check 10 cells across the state against Mapbox satellite and USGS topo: flat cells look flat, lit cells contain towns, dense-vegetation cells are forest or irrigated fields, and each cell's imagery date is recorded. Note any cell whose S2 date is in snow season.
+1. **Store sanity:** spot-check 10 cells across the state against Mapbox satellite and USGS topo: flat cells look flat, lit cells contain towns, dense-vegetation cells are forest or irrigated fields, and each cell's imagery date and season are recorded. At least two of the 10 have winter imagery; note whether snow is visible and how it moved NDVI.
 2. **Flagship question:** run it live on the chosen model and check that the top 5 candidates make sense on satellite imagery, with cost and latency recorded.
 3. **Similarity:** for each reference site, check that the fragment containing it shows the solar plant in its imagery (Open Question 8), and that the top 5 similar cells look like what the reference looks like.
 
@@ -698,9 +746,9 @@ agent = Agent(model, deps_type=ScoutDeps, output_type=SiteScoutAnswer, toolsets=
 
 These go in the README and, in short form, in the UI caveat.
 
-- **Nighttime light is a proxy.** Lit areas mark towns, roads with lighting, industry and oil and gas flaring. They don't show transmission lines, substations or spare grid capacity, and some infrastructure is dark. The VIIRS layer is an annual median from 2024, and its native resolution is far coarser than the 10 m grid it's delivered on.
+- **Nighttime light is a proxy.** Lit areas mark towns, roads with lighting, industry and oil and gas flaring. They don't show transmission lines, substations or spare grid capacity, and some infrastructure is dark. Each cell's VIIRS layer is an annual median from one year between 2016 and 2023, which varies by cell, so neighboring cells can show different years; its native resolution is far coarser than the 10 m grid it's delivered on.
 - **30 m surface model.** Copernicus DEM is a surface model, so trees and buildings count as terrain. At 30 m it smooths small features, and slope over forest canopy or towns is not ground slope.
-- **One image per cell.** Core-S2L2A has one acquisition per cell, and its date varies from cell to cell. Snow, cloud remnants, a season's crop cycle or construction after the image date can all change NDVI and similarity. Every evidence card shows the imagery date.
+- **One image per cell.** Core-S2L2A has one acquisition per cell, and its date varies from cell to cell (2016–2023); about a quarter of Colorado's images are from December–February. Snow, cloud remnants, a season's crop cycle or construction after the image date can all change NDVI and similarity. Every evidence card shows the imagery date and season.
 - **NDVI isn't land cover.** Dense vegetation can be forest, irrigated cropland or a wet pasture. The agent says "dense vegetation," never "forest."
 - **Cells are about 10 km across.** A good cell means part of it may be worth a look. Distances to lit areas are measured from cell centers.
 - **Not covered at all in V1:** grid interconnection, transmission, land ownership and price, zoning and permitting, protected areas, wildlife, water, flood zones, soils, and the solar resource itself (irradiance varies little across eastern Colorado, but it isn't measured here).
@@ -716,6 +764,7 @@ These go in the README and, in short form, in the UI caveat.
 - **Saved searches, accounts, sharing a result by link.**
 - **Imperial units toggle.**
 - **An LLM judge for reasoning quality** in the evals.
+- **One consistent nighttime-light year:** EOG's annual VNL 2024 for every cell, instead of Major TOM's per-cell years. Deferred because it adds a dataset and a registration step (Checkpoint 1).
 
 ## Future
 
@@ -731,7 +780,7 @@ These go in the README and, in short form, in the UI caveat.
 
 1. **Store:** Parquet files with DuckDB views, read-only in a Modal Volume. No Postgres for cell data. *Default proposed; the alternative is PostGIS in Supabase, which adds a network hop and cost for a static 200 MB dataset.*
 2. **Candidate unit:** the 10 km Major TOM cell, with fragment-level evidence for similarity. *Default proposed; sub-cell blocks are deferred.*
-3. **Vegetation from Core-S2L2A in V1:** NDVI from B04, B08 and `cloud_mask`, reading only those columns. *Default proposed, depending on Task 1's size and range-read check. Fallback: drop the vegetation tool and have the agent list "vegetation" under `not_evaluated`.*
+3. **Vegetation from Core-S2L2A in V1:** NDVI from B04, B08 and `cloud_mask`, reading only those columns. *Confirmed at Checkpoint 1: an 11 GB one-time read of three columns, done resumably. The fallback (drop the vegetation tool and list "vegetation" under `not_evaluated`) is no longer needed.*
 4. **Vector search:** a numpy matrix in memory (about 25,000 × the embedding dimension, under 150 MB as float32) over DuckDB `vss`. *Default proposed; simpler, and fast enough at this size.*
 5. **Places:** counties and presets from `regions.json`, no geocoding service. *Default proposed; keeps runs deterministic and evals stable.*
 6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
@@ -741,14 +790,14 @@ These go in the README and, in short form, in the UI caveat.
 
 ## Open Questions
 
-1. **Grid-cell ids across datasets.** Core-DEM uses `990D_37L`; the VIIRS index uses `MT10_696D_231L` with separate 100 km and 1000 km codes; SigLIP has `grid_cell` plus `grid_row_u` and `grid_col_r`. Is `MT10_` just a prefix on the same 10 km id, so the datasets join on the stripped form? *Task 1.*
-2. **Finding Colorado's rows without scanning terabytes.** The VIIRS index gives cell ids and bounding boxes. For Core-DEM and Core-S2L2A, does the `metadata` subset map `grid_cell` to a shard and row (the cards don't say)? For SigLIP, can `centre_lat`/`centre_lon` be filtered with Parquet column projection and range reads rather than a 48.8 GB download? *Task 1.*
-3. **Licenses and share-alike.** Three of the four cards are tagged CC BY-SA 4.0, and the DEM card adds "all rights reserved" for Copernicus WorldDEM-30. Does serving per-cell statistics derived from these data, and publishing the extracted Parquet, require releasing those under CC BY-SA? Can the store be published at all, or only the extraction code? What exact attribution does each source want? The org page names no license, so each card's tag is the only statement found so far. **The repository is already public,** so this must be settled before any derived data is committed, attached to a release or served by the deployed demo. Until then `data/`, the fixtures in `api/tests/fixtures/` and `evals/results/` stay out of git or hold no per-cell values (the `.gitignore` already keeps `data/` out). *Task 1, before anything derived from the datasets is published; ask the Major TOM maintainers if the cards don't settle it.*
-4. **File formats in detail.** The DEM GeoTIFF's exact CRS tag and pixel layout, whether `DEM` bytes open in rasterio without extra steps, the S2L2A band encoding (scale and offset to reflectance), and the VIIRS patch format inside its shards. *Task 1, from the recorded fixtures.*
-5. **Embedding dimension and fragments per cell.** The SigLIP viewer shows about 1,150 values per embedding, and the row count suggests 9 fragments per cell. Confirm both, and whether any cell has embeddings from more than one date. *Task 1.*
-6. **What `admin:district` holds in the VIIRS index.** If it's the county, `regions.json` comes from the index; if not, county outlines come from the US Census (public domain). *Task 1.*
+1. **Grid-cell ids across datasets.** Core-DEM uses `990D_37L`; the VIIRS index uses `MT10_696D_231L` with separate 100 km and 1000 km codes; SigLIP has `grid_cell` plus `grid_row_u` and `grid_col_r`. Is `MT10_` just a prefix on the same 10 km id, so the datasets join on the stripped form? *Task 1.* **Answered (Task 1):** yes. The VIIRS `id` without `MT10_` equals `grid_cell` in DEM, S2L2A and SigLIP for all 2,676 Colorado cells, and centers agree within 0.002°. The normalized form matches the `CellId` pattern unchanged.
+2. **Finding Colorado's rows without scanning terabytes.** The VIIRS index gives cell ids and bounding boxes. For Core-DEM and Core-S2L2A, does the `metadata` subset map `grid_cell` to a shard and row (the cards don't say)? For SigLIP, can `centre_lat`/`centre_lon` be filtered with Parquet column projection and range reads rather than a 48.8 GB download? *Task 1.* **Answered (Task 1):** DEM and S2L2A, yes: `metadata.parquet` gives `parquet_url` and `parquet_row`, and each row is its own row group. VIIRS: the index gives a byte range inside a zip. SigLIP: the files follow S2 shard numbers, so Colorado is in two files, but with one row group and no page index the embedding column is read whole (2.0 GB for both files, not 48.8 GB). See Probe Results.
+3. **Licenses and share-alike.** Three of the four cards are tagged CC BY-SA 4.0, and the DEM card adds "all rights reserved" for Copernicus WorldDEM-30. Does serving per-cell statistics derived from these data, and publishing the extracted Parquet, require releasing those under CC BY-SA? Can the store be published at all, or only the extraction code? What exact attribution does each source want? The org page names no license, so each card's tag is the only statement found so far. **The repository is already public,** so this must be settled before any derived data is committed, attached to a release or served by the deployed demo. Until then `data/`, the fixtures in `api/tests/fixtures/` and `evals/results/` stay out of git or hold no per-cell values (the `.gitignore` already keeps `data/` out). *Task 1, before anything derived from the datasets is published; ask the Major TOM maintainers if the cards don't settle it.* **Still open after Task 1:** the cards confirm the tags above and the DEM notice, and say nothing about derived statistics. The recorded fixtures stay git-ignored. The owner decides at Checkpoint 1 whether to ask the maintainers now or before Checkpoint 4.
+4. **File formats in detail.** The DEM GeoTIFF's exact CRS tag and pixel layout, whether `DEM` bytes open in rasterio without extra steps, the S2L2A band encoding (scale and offset to reflectance), and the VIIRS patch format inside its shards. *Task 1, from the recorded fixtures.* **Answered (Task 1):** see Probe Results, Formats. All three are single-band GeoTIFFs in the cell's UTM zone that open directly in rasterio. S2L2A reflectance needs the per-baseline offset rule.
+5. **Embedding dimension and fragments per cell.** The SigLIP viewer shows about 1,150 values per embedding, and the row count suggests 9 fragments per cell. Confirm both, and whether any cell has embeddings from more than one date. *Task 1.* **Answered (Task 1):** 1,152 dimensions; 9 fragments per cell (3 cells in the probed file have 36); one date per cell, the same as its S2L2A product.
+6. **What `admin:district` holds in the VIIRS index.** If it's the county, `regions.json` comes from the index; if not, county outlines come from the US Census (public domain). *Task 1.* **Answered (Task 1):** it's the county. 63 of 64 Colorado counties appear (no cell center in Broomfield), and 6 border cells carry Wyoming counties. Accepted Change 4 handles them.
 7. **Thresholds.** `LIT_MIN_RADIANCE`, `DENSE_VEG_NDVI` and the "flat" default need calibrating on known Colorado places. *Tasks 7, 8 and 10, recorded in `thresholds.py`.*
 8. **Reference solar farms.** Which public source gives Colorado plant coordinates and in-service years (EIA-860 is the likely one; license and format to verify), and does each plant's fragment imagery date fall after its construction? A reference imaged before it was built would make similarity search find bare land. *Task 12.*
 9. **Text search.** Does the stock SigLIP checkpoint reproduce a stored image embedding (cosine ≥ 0.99), and what are the text encoder's cold start and memory on Modal? *Stretch; after V1.*
 10. **Model prices and the eval bar.** Are $0.01 median and 22 of 24 the right targets once real runs exist? *Revisit at Task 18.*
-11. **Is the 2024 VIIRS year right for all cells,** or should the extract keep 2016 too, to show growth? *V1 keeps 2024 only unless the owner asks.*
+11. **Is the 2024 VIIRS year right for all cells,** or should the extract keep 2016 too, to show growth? *V1 keeps 2024 only unless the owner asks.* **Superseded by Task 1:** there is no 2024 layer for Colorado; each cell has one year from 2016–2023. See Accepted Change 1.
