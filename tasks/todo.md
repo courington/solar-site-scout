@@ -123,13 +123,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Write extraction step 1. Read the VIIRS index at the pinned revision, keep the 2,676 cells with `admin:state = 'Colorado'`, and normalize ids by removing `MT10_`. Write `data/work/cells.parquet` (id, center, footprint, county). Take `county` from `admin:district`, except the 6 border cells labeled with Wyoming counties, which get their Colorado county from US Census outlines by point-in-polygon. Build `data/regions.json` from the 63 counties plus the presets "eastern Colorado", "San Luis Valley" and "Western Slope". Each preset records the rule that built it.
 
 **Acceptance criteria:**
-- [ ] Exactly 2,676 cells, matching the probe
-- [ ] 63 counties in `regions.json` (no Broomfield); every cell belongs to exactly one Colorado county, and the 6 Wyoming-labeled cells are reassigned
-- [ ] Census outlines are fetched at extraction time with their source URL and date in `manifest.json`, not committed
+- [x] Exactly 2,676 cells, matching the probe
+- [x] 63 counties in `regions.json` (no Broomfield); every cell belongs to exactly one Colorado county, and the 6 Wyoming-labeled cells are reassigned
+- [x] Census outlines are fetched at extraction time with their source URL and date in `manifest.json`, not committed (recorded in `data/work/cells.source.json` for now; Task 14's `build.py` carries it into `manifest.json`)
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_extract_cells.py` (on a small saved index sample)
-- [ ] Manual check: plot cell centers over a Colorado outline; no gaps or strays
+- [x] Tests pass: `cd api && uv run pytest tests/test_extract_cells.py` (on a small saved index sample)
+- [x] Manual check: plot cell centers over a Colorado outline; no gaps or strays
 
 **Dependencies:** Tasks 3, 4
 

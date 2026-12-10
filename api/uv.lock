@@ -408,7 +408,9 @@ name = "sitescout"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "duckdb" },
     { name = "numpy" },
+    { name = "pyarrow" },
     { name = "pydantic" },
 ]
 
@@ -418,15 +420,15 @@ dev = [
     { name = "ruff" },
 ]
 extract = [
-    { name = "duckdb" },
     { name = "huggingface-hub" },
-    { name = "pyarrow" },
     { name = "rasterio" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "duckdb", specifier = ">=2.0" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "pyarrow", specifier = ">=21" },
     { name = "pydantic", specifier = ">=2.11" },
 ]
 
@@ -436,9 +438,7 @@ dev = [
     { name = "ruff", specifier = ">=0.14" },
 ]
 extract = [
-    { name = "duckdb", specifier = ">=2.0" },
     { name = "huggingface-hub", specifier = ">=1.0" },
-    { name = "pyarrow", specifier = ">=21" },
     { name = "rasterio", specifier = ">=1.4" },
 ]
 
