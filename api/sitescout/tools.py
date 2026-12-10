@@ -14,16 +14,27 @@ from pydantic_ai.toolsets import FunctionToolset
 from sitescout.geo import haversine_km
 from sitescout.models import (
     AreaQuery,
+    CellEvidence,
+    CellIds,
     CellSetSummary,
+    DevelopmentEvidence,
     DevelopmentFilter,
     DistanceQuery,
     DistanceResult,
+    RankedCell,
+    RankRequest,
+    RankResult,
     SimilarCell,
+    SimilarityEvidence,
     SimilarityQuery,
     SimilarityResult,
+    TerrainEvidence,
     TerrainFilter,
+    VegetationEvidence,
     VegetationFilter,
+    season_of,
 )
+from sitescout.ranking import TERM_FIELDS, score_cells
 from sitescout.similarity import top_k_cells
 from sitescout.store import CellSet, CellSets, Store, StoreError
 
@@ -236,3 +247,84 @@ async def find_similar(ctx: RunContext[ScoutDeps], q: SimilarityQuery) -> Simila
         searched=int(np.isin(emb.cell_ids, list(allowed)).sum()),
         cells=cells,
     )
+
+
+def evidence(store: Store, row: dict, similarity: tuple[float, str] | None, reference: str | None) -> CellEvidence:
+    """A cell's evidence from its store row, plus its similarity when the cell set carries one."""
+    sim = None
+    if similarity is not None and reference is not None:
+        score, fragment_id = similarity
+        date = store.fragment_imagery_date(fragment_id)
+        sim = SimilarityEvidence(
+            reference=reference,
+            score=score,
+            fragment_id=fragment_id,
+            fragment_imagery_date=date,
+            fragment_imagery_season=season_of(date),
+        )
+    return CellEvidence(
+        cell_id=row["cell_id"],
+        lat=row["lat"],
+        lon=row["lon"],
+        county=row["county"],
+        terrain=TerrainEvidence(**{k: row[k] for k in TerrainEvidence.model_fields}),
+        development=DevelopmentEvidence(**{k: row[k] for k in DevelopmentEvidence.model_fields}),
+        vegetation=VegetationEvidence(**{k: row[k] for k in VegetationEvidence.model_fields}),
+        similarity=sim,
+    )
+
+
+@scout_tools.tool
+async def rank_cells(ctx: RunContext[ScoutDeps], r: RankRequest) -> RankResult:
+    """Score and order the cells in a set; returns the best (at most 10) with their full evidence.
+
+    weights: 0-1 per term, at least one above 0. Terms: flatness (flat_fraction), low_vegetation (low
+    dense_veg_fraction), near_development (short dev_distance_km), south_facing (south_fraction), and
+    similarity (the find_similar score; only on a set from find_similar or filtered from one). Each term is
+    scaled 0-1 across the set's cells, so it ranks cells against each other; a cell missing a value scores 0
+    on that term. The score is the weighted mean of the terms, 0-1, and is not a probability: report it with
+    its terms. Equal scores go in cell_id order. limit: how many cells to return, 1-10.
+    """
+    s = cell_set(ctx, r.cell_set_id)
+    if r.weights.get("similarity", 0) > 0 and s.similarity is None:
+        raise ModelRetry(
+            f"The similarity term needs a cell set from find_similar, or one filtered from it; {s.cell_set_id} "
+            "isn't. Call find_similar on this set first, or rank without a similarity weight."
+        )
+    store = ctx.deps.store
+    rows = store.cell_rows(s.cell_ids)
+    ids = list(rows)
+    sims = s.similarity or {}
+    raw = {
+        term: [sims[c][0] if c in sims else None for c in ids]
+        if field_name == "similarity"
+        else [rows[c][field_name] for c in ids]
+        for term, (field_name, _) in TERM_FIELDS.items()
+        if r.weights.get(term, 0) > 0
+    }
+    ranked = score_cells(ids, raw, r.weights)[: r.limit]
+    cells = [
+        RankedCell(
+            rank=i,
+            score=score,
+            terms=terms,
+            evidence=evidence(store, rows[c], sims.get(c), s.similarity_reference),
+        )
+        for i, (c, score, terms) in enumerate(ranked, start=1)
+    ]
+    return RankResult(cell_set_id=s.cell_set_id, ranked_from=len(ids), cells=cells)
+
+
+@scout_tools.tool
+async def describe_cells(ctx: RunContext[ScoutDeps], q: CellIds) -> list[CellEvidence]:
+    """The full evidence for up to 10 cells by cell_id: terrain, distance to development, vegetation.
+
+    Use cell_ids returned by rank_cells or find_similar. Similarity scores aren't included; rank a find_similar
+    set to see them.
+    """
+    ids = list(dict.fromkeys(q.cell_ids))
+    rows = ctx.deps.store.cell_rows(ids)
+    unknown = [c for c in ids if c not in rows]
+    if unknown:
+        raise ModelRetry(f"No Colorado cell {', '.join(unknown)}. Use cell_ids returned by rank_cells or find_similar.")
+    return [evidence(ctx.deps.store, rows[c], None, None) for c in ids]

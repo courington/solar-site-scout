@@ -317,12 +317,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Write `ranking.py` (pure: 0–1 term normalization across the ranked set, weighted sum, ties on `cell_id`). Add `rank_cells` (at most 10, with full evidence and terms) and `describe_cells`. Enforce the rule that `similarity` needs a set that came from `find_similar`.
 
 **Acceptance criteria:**
-- [ ] Weighting only `flatness` orders cells by flat fraction; ties break on `cell_id`; every term is 0–1
-- [ ] `similarity` weight on a set not from `find_similar` returns a readable error
-- [ ] `describe_cells` rejects more than 10 ids and unknown ids clearly
+- [x] Weighting only `flatness` orders cells by flat fraction; ties break on `cell_id`; every term is 0–1
+- [x] `similarity` weight on a set not from `find_similar` returns a readable error
+- [x] `describe_cells` rejects more than 10 ids and unknown ids clearly
+  - Evidence fields for terrain and development are nullable: the fixture store has a cell missing each (the real store has none). A missing value scores 0 on its term.
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_ranking.py tests/test_tools.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_ranking.py tests/test_tools.py`
 
 **Dependencies:** Task 12
 

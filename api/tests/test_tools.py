@@ -26,8 +26,10 @@ from sitescout.geo import haversine_km
 from sitescout.models import (
     AreaQuery,
     BBox,
+    CellIds,
     DevelopmentFilter,
     DistanceQuery,
+    RankRequest,
     SimilarityQuery,
     TerrainFilter,
     VegetationFilter,
@@ -36,11 +38,13 @@ from sitescout.store import CellSets, Store
 from sitescout.tools import (
     ScoutDeps,
     cell_set,
+    describe_cells,
     filter_development,
     filter_terrain,
     filter_vegetation,
     find_similar,
     measure_distance,
+    rank_cells,
     resolve_area,
     scout_tools,
 )
@@ -543,3 +547,146 @@ async def test_unknown_reference_site_lists_the_known_ones(deps: ScoutDeps) -> N
     area = await resolve(deps, kind="colorado")
     with pytest.raises(ModelRetry, match="Fixture Solar One"):
         await similar(deps, cell_set_id=area.cell_set_id, reference_site="Comanche Solar")
+
+
+# ---------------------------------------------------------------- rank_cells
+
+
+async def rank(deps: ScoutDeps, **r):
+    return await rank_cells(ctx(deps), RankRequest(**r))
+
+
+async def test_flatness_alone_orders_by_flat_fraction_with_ties_on_cell_id(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await rank(deps, cell_set_id=area.cell_set_id, weights={"flatness": 1.0})
+    assert result.cell_set_id == area.cell_set_id
+    assert result.ranked_from == 20
+    # flat_fraction 0.97, 0.97, 0.95, 0.95, 0.92: equal scores fall back to cell_id order
+    assert [c.evidence.cell_id for c in result.cells[:5]] == [
+        "416U_919L",
+        "436U_892L",
+        "416U_920L",
+        "436U_895L",
+        "450U_899L",
+    ]
+    assert len(result.cells) == 10
+    assert [c.rank for c in result.cells] == list(range(1, 11))
+    assert result.cells[0].score == 1.0 and result.cells[0].terms == {"flatness": 1.0}
+    assert all(0 <= c.terms["flatness"] <= 1 for c in result.cells)
+    assert [c.score for c in result.cells] == sorted((c.score for c in result.cells), reverse=True)
+
+
+async def test_ranked_cells_carry_full_evidence(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await rank(deps, cell_set_id=area.cell_set_id, weights={"flatness": 1.0}, limit=1)
+    (top,) = result.cells
+    e = top.evidence
+    assert e.cell_id == "416U_919L" and e.county == "Alamosa"
+    assert e.terrain.flat_fraction == 0.97 and e.terrain.slope_p90_deg == 1.5
+    assert e.development.dev_distance_km == 0.9
+    assert e.vegetation.dense_veg_fraction == 0.45
+    assert e.similarity is None
+
+
+async def test_a_cell_missing_a_value_scores_0_on_that_term(deps: ScoutDeps) -> None:
+    weld = await resolve(deps, kind="county", name="Weld")
+    result = await rank(deps, cell_set_id=weld.cell_set_id, weights={"flatness": 1.0})
+    last = result.cells[-1]
+    assert last.evidence.cell_id == "450U_900L"  # no terrain data
+    assert last.terms == {"flatness": 0.0}
+    assert last.evidence.terrain.flat_fraction is None
+
+
+async def test_several_weighted_terms(deps: ScoutDeps) -> None:
+    lincoln = await resolve(deps, kind="county", name="Lincoln")
+    result = await rank(
+        deps, cell_set_id=lincoln.cell_set_id, weights={"flatness": 0.5, "low_vegetation": 0.5, "near_development": 1.0}
+    )
+    # 436U_895L (flat, bare, 8.5 km out) edges 436U_893L (nearest development at 0.8 km, but less flat);
+    # 436U_892L is the flattest but the farthest (25 km) and has no vegetation data
+    order = [c.evidence.cell_id for c in result.cells]
+    assert order == ["436U_895L", "436U_893L", "436U_896L", "436U_894L", "436U_892L"]
+    top = result.cells[0]
+    t = top.terms
+    assert set(t) == {"flatness", "low_vegetation", "near_development"}
+    assert top.score == pytest.approx(
+        (0.5 * t["flatness"] + 0.5 * t["low_vegetation"] + t["near_development"]) / 2, abs=1e-4
+    )
+    assert result.cells[1].terms["near_development"] == 1.0
+    assert result.cells[-1].terms["low_vegetation"] == 0.0
+
+
+async def test_similarity_term_on_a_set_from_find_similar(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    found = await similar(deps, cell_set_id=area.cell_set_id, reference_cell="436U_894L", top_k=5)
+    result = await rank(deps, cell_set_id=found.cell_set_id, weights={"similarity": 1.0})
+    assert [c.evidence.cell_id for c in result.cells] == [c.cell_id for c in found.cells]
+    top = result.cells[0].evidence.similarity
+    assert top.reference == "436U_894L"
+    assert top.score == found.cells[0].score
+    assert top.fragment_id == found.cells[0].fragment_id
+    assert top.fragment_imagery_date == "2020-02-11" and top.fragment_imagery_season == "winter"
+
+
+async def test_similarity_term_survives_later_filters(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    found = await similar(deps, cell_set_id=area.cell_set_id, reference_cell="436U_894L", top_k=8)
+    flat = await terrain(deps, cell_set_id=found.cell_set_id)
+    result = await rank(deps, cell_set_id=flat.cell_set_id, weights={"similarity": 1.0, "flatness": 0.5})
+    assert result.ranked_from == flat.count
+    assert all(c.evidence.similarity is not None for c in result.cells)
+
+
+async def test_similarity_term_on_any_other_set_is_an_error_the_model_can_fix(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    with pytest.raises(ModelRetry, match="find_similar"):
+        await rank(deps, cell_set_id=area.cell_set_id, weights={"similarity": 1.0})
+
+
+async def test_a_zero_similarity_weight_needs_no_similarity_set(deps: ScoutDeps) -> None:
+    area = await resolve(deps, kind="colorado")
+    result = await rank(deps, cell_set_id=area.cell_set_id, weights={"flatness": 1.0, "similarity": 0.0})
+    assert result.cells[0].terms == {"flatness": 1.0}
+
+
+async def test_ranking_an_empty_set_returns_no_cells(deps: ScoutDeps) -> None:
+    empty = await resolve(deps, kind="bbox", bbox=BBox(min_lon=-107.0, min_lat=38.0, max_lon=-106.9, max_lat=38.1))
+    result = await rank(deps, cell_set_id=empty.cell_set_id, weights={"flatness": 1.0})
+    assert result.ranked_from == 0 and result.cells == []
+
+
+async def test_rank_on_an_unknown_set(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry, match="No cell set 's9'"):
+        await rank(deps, cell_set_id="s9", weights={"flatness": 1.0})
+
+
+# ---------------------------------------------------------------- describe_cells
+
+
+async def describe(deps: ScoutDeps, ids: list[str]):
+    return await describe_cells(ctx(deps), CellIds(cell_ids=ids))
+
+
+async def test_describe_returns_evidence_in_the_order_asked(deps: ScoutDeps) -> None:
+    cells = await describe(deps, ["450U_902L", "416U_919L"])
+    assert [c.cell_id for c in cells] == ["450U_902L", "416U_919L"]
+    assert cells[0].county == "Weld" and cells[0].development.dev_distance_km == 0.6
+    assert cells[1].vegetation.imagery_season in {"winter", "spring", "summer", "autumn"}
+    assert all(c.similarity is None for c in cells)
+
+
+async def test_describe_keeps_one_copy_of_a_repeated_id(deps: ScoutDeps) -> None:
+    cells = await describe(deps, ["416U_919L", "416U_919L"])
+    assert [c.cell_id for c in cells] == ["416U_919L"]
+
+
+async def test_describe_shows_missing_values_as_null(deps: ScoutDeps) -> None:
+    (no_dev,) = await describe(deps, ["432U_940L"])
+    assert no_dev.development.dev_distance_km is None
+    (no_veg,) = await describe(deps, ["432U_937L"])
+    assert no_veg.vegetation.dense_veg_fraction is None
+
+
+async def test_describe_unknown_ids_names_them(deps: ScoutDeps) -> None:
+    with pytest.raises(ModelRetry, match=r"999U_1L.*998U_2L|998U_2L.*999U_1L"):
+        await describe(deps, ["416U_919L", "999U_1L", "998U_2L"])
