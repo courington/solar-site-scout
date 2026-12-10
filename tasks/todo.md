@@ -175,7 +175,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Verification:**
 - [x] Tests pass: `cd api && uv run pytest tests/test_tools.py tests/test_extract_dem.py`
 - [x] Recorded-patch test (skips without fixtures): DEM within 30 m of a USGS spot height in the cell
-- [ ] Manual check: Checkpoint 3's spot-check
+- [x] Manual check: Checkpoint 3's spot-check
 
 **Dependencies:** Task 6
 
@@ -191,8 +191,8 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 ## Checkpoint 3: First slice end to end
 - [x] Terrain statistics extracted for every Colorado cell (2,676 of 2,676, no notes)
 - [x] `resolve_area` → `filter_terrain` works on the real store from a Python shell (Colorado 974 of 2,676 flat; eastern Colorado 817 of 996)
-- [ ] Three cells (one plains, one foothills, one mountain) spot-checked against USGS topo
-- [ ] Owner reviews before the other slices
+- [x] Three cells (one plains, one foothills, one mountain) spot-checked against USGS topo (435U_897L Lincoln, 441U_903L Jefferson, 441U_908L Clear Creek; owner approved 2026-12-10)
+- [x] Owner reviews before the other slices (approved 2026-12-10)
 
 ## Task 8: Extract VIIRS lit blocks and calibrate `LIT_MIN_RADIANCE`
 

@@ -85,9 +85,9 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 - [x] Task 7: Terrain slice: DEM extraction and `filter_terrain`
 
 ### Checkpoint 3: First slice end to end
-- [ ] Terrain statistics extracted for every Colorado cell
-- [ ] `resolve_area` → `filter_terrain` works on the real store from a Python shell
-- [ ] Three cells spot-checked against USGS topo
+- [x] Terrain statistics extracted for every Colorado cell
+- [x] `resolve_area` → `filter_terrain` works on the real store from a Python shell
+- [x] Three cells spot-checked against USGS topo (owner approved 2026-12-10)
 
 - [ ] Task 8: Extract VIIRS lit blocks and calibrate `LIT_MIN_RADIANCE`
 - [ ] Task 9: Development tools: `filter_development` and `measure_distance`
