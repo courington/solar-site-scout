@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend lint format probe
+.PHONY: help install test test-backend lint format probe extract
 
 UV := cd api && uv
 
@@ -25,3 +25,16 @@ format: ## Apply formatting and safe lint fixes
 
 probe: ## Task 1 probe of the Major TOM datasets (network; reads ~1.4 GB)
 	$(UV) run python -m scripts.probe_major_tom
+
+extract: ## Build data/ from the pinned datasets (network; hours on a first run, then resumes from data/work/)
+	$(UV) run python -m extract.cells
+	$(UV) run python -m extract.regions
+	$(UV) run python -m extract.dem
+	$(UV) run python -m extract.viirs
+	$(UV) run python -m extract.viirs finalize
+	$(UV) run python -m extract.s2
+	$(UV) run python -m extract.s2 finalize
+	$(UV) run python -m extract.siglip
+	$(UV) run python -m extract.reference_sites
+	$(UV) run python -m extract.build
+	shasum -a 256 data/*.parquet

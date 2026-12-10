@@ -341,13 +341,16 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Extraction step 7. `make extract` runs every step in order, then `build.py` joins the work files into the final store layout, sorted by `cell_id`. It creates `sitescout.duckdb` views and writes `manifest.json` (revisions, years, counts, run date). A rerun must produce byte-identical Parquet.
 
 **Acceptance criteria:**
-- [ ] The store matches the spec's layout table; total size is recorded
-- [ ] Two consecutive runs on the same revisions give identical Parquet checksums (Success criterion 2)
-- [ ] `manifest.json` names every source revision
+- [x] The store matches the spec's layout table; total size is recorded
+  - 97.5 MB: cells 2,676, lit blocks 21,733, fragments 22,111, regions 66, reference sites 4.
+- [x] Two consecutive runs on the same revisions give identical Parquet checksums (Success criterion 2)
+  - Also: every work file regenerated identically, and one DEM, VIIRS and S2 part each re-read from Hugging Face came back identical.
+- [x] `manifest.json` names every source revision
 
 **Verification:**
-- [ ] Command: `make extract` twice, then `shasum data/*.parquet` compared
-- [ ] Manual check: Manual check 1 (store sanity, 10 cells) done and recorded in the spec
+- [x] Command: `make extract` twice, then `shasum data/*.parquet` compared
+- [x] Manual check: Manual check 1 (store sanity, 10 cells) done and recorded in the spec
+  - First pass by Claude (`api/scripts/spot_check.py`); the owner confirmed it on 2026-12-10.
 
 **Dependencies:** Task 13
 
@@ -359,9 +362,9 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Small
 
 ## Checkpoint 4: Store complete
-- [ ] Success criterion 2 met
-- [ ] Manual check 1 recorded
-- [ ] Every tool tested on the fixture store
+- [x] Success criterion 2 met
+- [x] Manual check 1 recorded
+- [x] Every tool tested on the fixture store
 - [ ] Owner reviews; Open Question 3 status checked before any release of `data/`
 
 ---
