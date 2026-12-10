@@ -1,0 +1,696 @@
+# Spec: site scout (an agent that screens Colorado land for utility-scale solar) — V1
+
+Status: draft (2026-12-09), not yet approved.
+Working name: `sitescout`. Suggested name: **Plainsight** (the Eastern Plains are where most candidates will be, and the agent's job is to put its evidence in plain sight). Name availability is not checked.
+Plan: `tasks/plan.md` (not written yet) · Tasks: `tasks/todo.md` (not written yet)
+
+## Objective
+
+Early-stage solar siting starts with desk screening: which land is flat, not covered in dense vegetation, and close enough to existing development that roads, load and power lines are likely nearby. Doing that by hand means pulling a DEM, a nighttime-light layer and imagery into a GIS and running the same filters each time. `sitescout` lets a person ask the question in plain English and get back a ranked list of candidate grid cells on a map, each with the numbers that put it there and a short explanation.
+
+A Pydantic AI agent reads the question, turns it into explicit constraints, calls typed tools over a Colorado extract of ESA Φ-lab's Major TOM datasets, and returns a structured answer. Every number in the answer comes from a tool, never from the model.
+
+`sitescout` is a screening aid. It never says a site is buildable, permitted or connectable, and every view says so.
+
+**User:** someone doing first-pass desk screening for utility-scale solar in Colorado (an analyst, a student, a curious reader of the public demo), initially Chase.
+
+**User stories**
+
+1. As a user, I type a question such as "Find flat, unforested land within 10 km of existing development in eastern Colorado that could suit utility-scale solar" and get up to 10 ranked candidate cells on a map.
+2. As a user, I see how the agent read my question: the area, the slope limit, the distance to development and anything it couldn't evaluate, before I read the results.
+3. As a user, I click a candidate and see its evidence: slope statistics, vegetation, nighttime-light distance, similarity to a known solar farm (when used), the imagery date, and the agent's reasoning in two or three sentences.
+4. As a user, I see which tools the agent called, in order, with how many cells each one kept, so I can check the path from question to answer.
+5. As a user, when I ask for something V1 can't do (interconnection capacity, land ownership, another state), I'm told so plainly, and the parts it can do still run.
+6. As a demo visitor, I can run a few questions for free, see cached answers to the example questions without spending anything, and use an access key for more.
+
+**What the project is built to show.** The engineering is the point as much as the map: typed tool use with Pydantic models at every boundary, embeddings and retrieval over precomputed vectors, an eval suite that runs in CI and is scored, Logfire tracing of every tool call and LLM span, and a per-query cost and latency budget that is enforced, not just measured. It is also a full-stack build, from a one-time data extraction to a deployed backend and a map UI. Terrain is familiar ground: Saka Wilderness computes slope and aspect from DEM tiles, and hike-met computes terrain effort.
+
+**Cell, fragment and block (important):**
+
+- **Cell:** one Major TOM grid point and the patch around it. The grid is spaced 10 km by default, and each Core-DEM patch is 356 × 356 pixels at 30 m (about 10.7 km on a side). A cell is the unit the agent ranks and the map draws.
+- **Fragment:** one 384 × 384 pixel window (about 3.8 km at 10 m) inside a cell, the unit Core-S2RGB-SigLIP embeds. Similarity search scores fragments and reports the best fragment per cell.
+- **Block:** a 1 km square used only inside the extraction, to locate lit areas more finely than a whole cell (see Definitions).
+
+A cell is far larger than a solar farm. A good cell means "part of this 100 km² area is worth a closer look," and the UI says so.
+
+## Modules
+
+| Module id | Responsibility | Depends on |
+|---|---|---|
+| `extract` | One-time, offline: find Colorado's cells, download only the needed columns of the Major TOM datasets, compute per-cell statistics, and write the local store | — |
+| `store` | Read-only access to the local store (DuckDB over Parquet): cell lookups, filters, distances, vector search | `extract` (its output files) |
+| `tools` | Typed agent tools: area, terrain, vegetation, development, similarity, distance, ranking. Pure functions over `store`, with Pydantic input and output models | `store` |
+| `agent` | The Pydantic AI agent: system prompt, tool registration, usage limits, the output validator, and the final answer model | `tools` |
+| `evals` | 24 questions with checkable properties, a scorer, and the CI job | `agent`, `store` |
+| `api` | FastAPI on Modal: `/scout`, `/cells/{id}`, `/examples`, rate limits, access keys, spend cap | `agent` |
+| `web` | Vue 3 + Mapbox GL map: question box, ranked cells, evidence card, tool steps, caveats, attributions | `api` |
+
+Build order: `extract` → `store` → `tools` → `agent` → `evals` → `api` → `web`. `evals` goes before `api` on purpose: the agent isn't exposed until it scores.
+
+## Data Sources
+
+Major TOM is a framework for standardizing Earth observation datasets on one grid of points, with metadata for merging datasets, not a single dataset ([org page](https://huggingface.co/Major-TOM)). V1 uses four of its datasets.
+
+| Dataset | Used for | Size (whole dataset) | License tag on the card | Attribution required |
+|---|---|---|---|---|
+| [Core-DEM](https://huggingface.co/datasets/Major-TOM/Core-DEM) | Slope, aspect and elevation per cell | 973 GB, 1.84M patches | `cc-by-sa-4.0` | "Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH, provided under COPERNICUS by the European Union and ESA; all rights reserved" (from the card) |
+| [Core-VIIRS-Nighttime-Light](https://huggingface.co/datasets/Major-TOM/Core-VIIRS-Nighttime-Light) | Development proxy (lit areas) | ~400 GB, 2.11M patches | `cc-by-4.0` | Earth Observation Group, Colorado School of Mines (credited on the card); exact wording to confirm |
+| [Core-S2L2A](https://huggingface.co/datasets/Major-TOM/Core-S2L2A) | Vegetation (NDVI from bands B04 and B08, with `cloud_mask`) | ~23 TB, 2.25M patches | `cc-by-sa-4.0` | Copernicus Sentinel-2; exact wording to confirm |
+| [Core-S2RGB-SigLIP](https://huggingface.co/datasets/Major-TOM/Core-S2RGB-SigLIP) | Similarity search ("cells that look like this solar farm") | 41.3 GB on the org page, 48.8 GB on the card; 20.2M or 20.3M embeddings (the two pages differ) | `cc-by-sa-4.0` | Major TOM; exact wording to confirm |
+
+The repository with the grid code, [ESA-PhiLab/Major-TOM](https://github.com/ESA-PhiLab/Major-TOM), is Apache-2.0.
+
+**Confirmed on the dataset pages (read 2026-12-09; nothing downloaded yet):**
+
+- **Core-DEM** ([card](https://huggingface.co/datasets/Major-TOM/Core-DEM)):
+  - Parquet shards under `images/` (for example `images/part_00390.parquet`), about 500 rows per row group, with a `metadata` subset beside the default one.
+  - Columns: `grid_cell` (string, e.g. `990D_37L`), `DEM` (the original data, read as GeoTIFF bytes in the card's example), `compressed` (PNG of the data) and `thumbnail` (hillshade).
+  - 356 × 356 pixels at 30 m, reprojected from EPSG:4326 to the UTM zone of each cell, resampled with bilinear interpolation. Missing pixels are −32767.
+  - The source is Copernicus DEM 30, which the card lists as a **Digital Surface Model**: it includes trees and buildings (see Limitations).
+  - The card's only access example reads a known shard and row group. It shows no lat/lon or bounding-box filter.
+- **Core-VIIRS-Nighttime-Light** ([card](https://huggingface.co/datasets/Major-TOM/Core-VIIRS-Nighttime-Light)):
+  - Annual radiance composites from the VIIRS Day/Night Band: Annual VNL V2.1 for 2016–2021 and V2.2 for 2022–2024. The variable is `median`, median annual radiance in nW/cm²/sr.
+  - Patches are 1056 × 1056 pixels at 10 m on the Major TOM grid.
+  - An `INDEX.parquet` with one row per patch, including `id` (e.g. `MT10_696D_231L`), `geometry`, `bbox`, `year`, `shard`, `offset`, `size`, and `admin:country`, `admin:state`, `admin:district`. The card says the index can be filtered "by bbox, country, year, etc."
+- **Core-S2L2A** ([card](https://huggingface.co/datasets/Major-TOM/Core-S2L2A)):
+  - Parquet shards under `images/`, about 500 rows each. One band per column: B02, B03, B04 and B08 at 10 m, the rest at 20 or 60 m, plus `cloud_mask` (10 m), `thumbnail`, `product_id` and `product_datetime`.
+  - 1068 × 1068 pixels at 10 m. **Monotemporal:** one acquisition per cell, so each cell's imagery has its own date.
+- **Core-S2RGB-SigLIP** ([card](https://huggingface.co/datasets/Major-TOM/Core-S2RGB-SigLIP)):
+  - Columns: `unique_id`, `embedding`, `grid_cell`, `grid_row_u`, `grid_col_r`, `product_id`, `timestamp`, `centre_lat`, `centre_lon`, `geometry` (WGS84 polygon), `utm_footprint`, `utm_crs`, `pixel_bbox`.
+  - The image encoder of `timm/ViT-SO400M-14-SigLIP-384` ("SigLIP-SO400M-384"). Input is Sentinel-2 L2A RGB reflectance × 2.5, clipped to 0–1, at 384 × 384 pixels with a 10% target overlap.
+  - The card says the embeddings can be analyzed "together with the output of the text encoder," but shows no text-search code.
+- **Grid** ([repository](https://github.com/ESA-PhiLab/Major-TOM)): the default spacing is 10 km, and a `Grid(dist)` class builds grids at other spacings.
+
+**Inferred, not stated (to confirm in Task 1):**
+
+- SigLIP has about 9 fragments per cell: the example `pixel_bbox` offsets are 0, 342 and 684 (a 3 × 3 layout), and 20.3M rows over 2.25M cells is about 9.
+- Colorado is about 2,700 cells (about 270,000 km² over 10 km spacing). From the whole-dataset sizes, its slices are roughly 1.4 GB of DEM, under 100 MB of SigLIP embeddings, and a few GB of S2L2A if only B04, B08 and `cloud_mask` are read.
+- VIIRS at 10 m is resampled. The native annual VNL product is much coarser (EOG publishes it at 15 arc-seconds, about 460 m), so 1 km blocks lose little.
+
+**Still open** (see Open Questions): the grid-ID mapping between datasets (`990D_37L` vs `MT10_696D_231L`), how to find Colorado's rows in DEM, S2L2A and SigLIP without scanning whole datasets, the embedding dimension, what share-alike requires of a public demo, and the exact attribution wording.
+
+**Task 1 is the risk-first probe,** in the place Saka Wilderness gave its first live Mapbox tile fetch: before any agent code, `tools/probe_major_tom.py` lists Colorado's cells from the VIIRS index, reads one DEM patch, one S2L2A patch's B04, B08 and `cloud_mask`, one VIIRS patch and that cell's SigLIP rows, and records the answers to Open Questions 1–6 in this spec. If a format, size or license answer breaks the plan, it shows up before anything is built on it.
+
+## Extraction and the Local Store
+
+The full datasets are terabytes, and nothing at request time touches Hugging Face. A one-time extraction (`make extract`, run locally or as a Modal function) writes a small store that ships with the backend.
+
+**Steps**
+
+1. **Colorado's cells.** Read VIIRS `INDEX.parquet`, keep rows whose `admin:state` is Colorado or whose `bbox` meets Colorado's bounding box (37.0–41.0°N, 102.05–109.05°W), and normalize their ids to the dataset-neutral `cell_id` (Open Question 1). The result is `cells.parquet`: one row per cell with `cell_id`, center lat/lon, footprint polygon, and `county` (from `admin:district`, if Task 1 confirms it holds counties).
+2. **Terrain.** For each cell, read its `DEM` GeoTIFF, mask −32767, and compute slope and aspect per pixel with Horn's 3 × 3 method in the cell's UTM grid (30 m pixels, so no geodesic correction). Store the statistics in Definitions, not the raster.
+3. **Development.** For each cell, read the latest year's VIIRS patch (2024), average to 1 km blocks, and store each cell's radiance statistics plus every block at or above `LIT_MIN_RADIANCE` in `lit_blocks.parquet` (block center lat/lon and radiance).
+4. **Vegetation.** For each cell, read B04, B08 and `cloud_mask` from S2L2A, compute NDVI over clear pixels, and store the statistics with `product_datetime` and the clear-pixel fraction.
+5. **Embeddings.** Copy Colorado's SigLIP rows (`unique_id`, `cell_id`, `embedding`, `pixel_bbox`, fragment center, `timestamp`, `product_id`) to `embeddings.parquet`, L2-normalized.
+6. **Reference sites.** Build `reference_sites.json` by hand: a short list of operating Colorado utility-scale solar plants with coordinates and in-service year from a public source (EIA-860 is the likely one; Open Question 8). For each, record the fragment that contains it and whether that fragment's imagery postdates the plant's in-service year.
+7. **Build `sitescout.duckdb`** with views over the Parquet files, and write `manifest.json`: source dataset revisions (Hugging Face commit hashes), years, row counts, and run date.
+
+**Store layout** (`data/`, about 200 MB expected; the Parquet files are a release artifact, not committed to git):
+
+| File | Rows | Contents |
+|---|---|---|
+| `cells.parquet` | ~2,700 | `cell_id`, `lat`, `lon`, `footprint` (WKB), `county`, terrain, development and vegetation statistics |
+| `lit_blocks.parquet` | tens of thousands | `cell_id`, `lat`, `lon`, `radiance` for 1 km blocks at or above `LIT_MIN_RADIANCE` |
+| `embeddings.parquet` | ~25,000 | one row per SigLIP fragment |
+| `reference_sites.json` | ~10 | known solar plants with coordinates, in-service year and their fragment |
+| `regions.json` | ~70 | named areas: Colorado's counties and a few presets ("eastern Colorado," "San Luis Valley," "Western Slope"), each a list of `cell_id`s, with the rule that built it |
+| `sitescout.duckdb` | — | views and indexes over the above; DuckDB's `vss` extension or a plain numpy matrix for vector search (Decision 4) |
+| `manifest.json` | — | source revisions, years, counts, extraction date |
+
+A rerun of `make extract` on the same revisions produces byte-identical Parquet (sorted by `cell_id`), so the store can be checked into a release and diffed.
+
+## Definitions
+
+All computed in `extract` or in `tools`. The model never computes a number.
+
+- **Slope statistics per cell** (over valid pixels): `slope_mean_deg`, `slope_p90_deg`, `flat_fraction` (share of pixels at or under `FLAT_MAX_DEG`, 5°), `south_fraction` (share of pixels with slope ≥ 2° and aspect 135–225°), `elevation_mean_m`, `valid_fraction`.
+- **"Flat"** in a question maps to `slope_p90_deg ≤ FLAT_MAX_DEG` and `flat_fraction ≥ 0.6` unless the user gives a number. 5° is `sitescout`'s default for screening, not an engineering standard; the agent states the threshold it used.
+- **Radiance statistics per cell:** `radiance_mean`, `radiance_p95` (nW/cm²/sr, from the 2024 `median` layer), `lit_fraction` (share of 1 km blocks at or above `LIT_MIN_RADIANCE`).
+- **Lit block:** a 1 km block whose mean radiance is at or above `LIT_MIN_RADIANCE`. The value is set in Task 3 so that Colorado's incorporated towns over about 1,000 people show as lit and open rangeland does not. It is recorded with its evidence in `thresholds.py`.
+- **Distance to development:** the haversine distance from a cell's center to the nearest lit block center in any cell, `dev_distance_km`. A cell containing a lit block has its own distance (the nearest block, possibly under 1 km), not zero.
+- **NDVI statistics per cell** (clear pixels only): `ndvi_median`, `dense_veg_fraction` (share of clear pixels with NDVI ≥ `DENSE_VEG_NDVI`, 0.5 to start), `clear_fraction`, `imagery_date`. A cell with `clear_fraction` under 0.5 has null vegetation values.
+- **"Unforested":** `dense_veg_fraction ≤ 0.2`. NDVI can't separate forest from irrigated cropland or a green pasture, so the agent words this as "little dense vegetation," never "no forest."
+- **Similarity:** cosine similarity between L2-normalized SigLIP embeddings. A cell's score is its best fragment's score against the reference, and the fragment is returned as evidence.
+- **Distance between cells:** haversine between cell centers, in km.
+- **Rank score** (deterministic, in `rank_cells`): a weighted sum of normalized terms the agent picks from a fixed list (`flatness`, `low_vegetation`, `near_development`, `south_facing`, `similarity`), each scaled 0–1 across the cells being ranked, with weights the agent sets (0–1, at least one non-zero). Ties break on `cell_id`. The score is shown with its terms, never as a probability.
+
+Every threshold above lives in `api/sitescout/thresholds.py` with a comment citing where it came from. Changing one is a spec change.
+
+## Agent and Tools
+
+**Cell sets by reference.** Colorado has about 2,700 cells. Passing cell lists through the model would cost tokens and invite invented ids, so tools hand back a **cell set id** and a summary, and keep the cells server-side in the run's state (`RunContext.deps`). Only `rank_cells` and `describe_cells` return cell details, and they cap at 10 cells.
+
+**Flow for a typical question:** `resolve_area` → `filter_terrain` → `filter_vegetation` → `filter_development` → optionally `find_similar` → `rank_cells` → final answer. The agent may call them in any order and skip any.
+
+| Tool | Input model | Output model | Notes |
+|---|---|---|---|
+| `resolve_area` | `AreaQuery` | `CellSetSummary` | A county, a preset region, a bounding box, or "all of Colorado." No geocoding service in V1 (Decision 5). |
+| `filter_terrain` | `TerrainFilter` | `CellSetSummary` | Max slope (p90), min flat fraction, optional south-facing minimum |
+| `filter_vegetation` | `VegetationFilter` | `CellSetSummary` | Max dense-vegetation fraction. Cells with null NDVI are dropped and counted in `dropped_no_data`. |
+| `filter_development` | `DevelopmentFilter` | `CellSetSummary` | Max (and optional min) `dev_distance_km` |
+| `find_similar` | `SimilarityQuery` | `SimilarityResult` | Reference is a known site from `reference_sites.json`, a `cell_id`, or a lat/lon. Text queries are a stretch goal (below). |
+| `measure_distance` | `DistanceQuery` | `DistanceResult` | Between two cells, or a cell and a lat/lon |
+| `describe_cells` | `CellIds` | `list[CellEvidence]` | Up to 10 cells, full evidence |
+| `rank_cells` | `RankRequest` | `RankResult` | Deterministic score; returns at most 10 with evidence |
+
+**Similarity search, and the text-query stretch goal.** Image-to-image search is in V1: a reference fragment's embedding against every fragment in the current cell set, in DuckDB or numpy (about 25,000 vectors). Text queries ("a field of solar panels") need SigLIP's text encoder to produce vectors in the same space as the dataset's image vectors. That holds only if the dataset used the stock checkpoint and the stock image preprocessing apart from the stated ×2.5 scaling. **Check before building:** embed one Colorado fragment's RGB with the same checkpoint and the card's preprocessing, and compare with the stored vector (cosine ≥ 0.99 passes). The full SO400M model is large, so loading it on Modal adds cold-start time and memory; record both. Until both checks pass, text search stays out, and the agent is told it doesn't exist.
+
+**Core models** (`api/sitescout/models.py`, Pydantic v2; every tool input and output is one of these):
+
+```python
+from typing import Annotated, Literal
+from pydantic import BaseModel, Field
+
+CellId = Annotated[str, Field(pattern=r"^\d+[UD]_\d+[LR]$")]  # normalized form; confirmed in Task 1
+Lat = Annotated[float, Field(ge=37.0, le=41.0)]                # V1 is Colorado only
+Lon = Annotated[float, Field(ge=-109.05, le=-102.05)]
+
+class BBox(BaseModel):
+    min_lon: Lon
+    min_lat: Lat
+    max_lon: Lon
+    max_lat: Lat
+
+class AreaQuery(BaseModel):
+    kind: Literal["region", "county", "bbox", "colorado"]
+    name: str | None = None          # region or county name, matched against regions.json
+    bbox: BBox | None = None
+
+class CellSetSummary(BaseModel):
+    cell_set_id: str
+    count: int
+    parent_id: str | None            # the set this one was filtered from
+    dropped_no_data: int = 0
+    applied: str                     # e.g. "slope_p90_deg <= 5.0 and flat_fraction >= 0.6"
+    stats: dict[str, float]          # min/median/max of the filtered field, for the agent's reasoning
+
+class TerrainFilter(BaseModel):
+    cell_set_id: str
+    max_slope_p90_deg: float = Field(5.0, gt=0, le=45)
+    min_flat_fraction: float = Field(0.6, ge=0, le=1)
+    min_south_fraction: float | None = Field(None, ge=0, le=1)
+
+class VegetationFilter(BaseModel):
+    cell_set_id: str
+    max_dense_veg_fraction: float = Field(0.2, ge=0, le=1)
+
+class DevelopmentFilter(BaseModel):
+    cell_set_id: str
+    max_distance_km: float = Field(gt=0, le=100)
+    min_distance_km: float = Field(0, ge=0)
+
+class SimilarityQuery(BaseModel):
+    cell_set_id: str
+    reference_site: str | None = None   # a name in reference_sites.json
+    reference_cell: CellId | None = None
+    reference_point: tuple[Lon, Lat] | None = None
+    top_k: int = Field(10, ge=1, le=50)
+
+class TerrainEvidence(BaseModel):
+    slope_mean_deg: float
+    slope_p90_deg: float
+    flat_fraction: float
+    south_fraction: float
+    elevation_mean_m: float
+
+class DevelopmentEvidence(BaseModel):
+    dev_distance_km: float
+    radiance_mean: float               # nW/cm²/sr, VIIRS annual median, 2024
+    lit_fraction: float
+
+class VegetationEvidence(BaseModel):
+    ndvi_median: float | None
+    dense_veg_fraction: float | None
+    clear_fraction: float
+    imagery_date: str                  # ISO date of the Sentinel-2 acquisition
+
+class SimilarityEvidence(BaseModel):
+    reference: str
+    score: float                       # cosine, -1..1
+    fragment_id: str
+    fragment_imagery_date: str
+
+class CellEvidence(BaseModel):
+    cell_id: CellId
+    lat: float
+    lon: float
+    county: str | None
+    terrain: TerrainEvidence
+    development: DevelopmentEvidence
+    vegetation: VegetationEvidence
+    similarity: SimilarityEvidence | None = None
+
+RankTerm = Literal["flatness", "low_vegetation", "near_development", "south_facing", "similarity"]
+
+class RankRequest(BaseModel):
+    cell_set_id: str
+    weights: dict[RankTerm, Annotated[float, Field(ge=0, le=1)]]
+    limit: int = Field(10, ge=1, le=10)
+
+class RankedCell(BaseModel):
+    rank: int
+    score: float
+    terms: dict[RankTerm, float]       # each term's 0–1 value before weighting
+    evidence: CellEvidence
+
+class RankResult(BaseModel):
+    cell_set_id: str
+    ranked_from: int                   # how many cells were scored
+    cells: list[RankedCell]
+
+# The agent's output type
+
+class Interpretation(BaseModel):
+    area: str                          # e.g. "eastern Colorado preset (19 counties)"
+    constraints: list[str]             # e.g. ["slope p90 <= 5.0°", "dev distance <= 10 km"]
+    not_evaluated: list[str]           # e.g. ["grid interconnection capacity: not in V1 data"]
+
+class Candidate(BaseModel):
+    rank: int
+    cell_id: CellId
+    score: float
+    reasoning: str = Field(max_length=400)   # the model's words; numbers in it must match evidence
+    evidence: CellEvidence
+
+class SiteScoutAnswer(BaseModel):
+    interpretation: Interpretation
+    candidates: list[Candidate] = Field(max_length=10)
+    summary: str = Field(max_length=600)
+    caveats: list[str]                 # always includes the screening-only caveat
+```
+
+The API wraps `SiteScoutAnswer` in a `ScoutResponse` that adds what the model doesn't write: `steps` (each tool call's name, input, result count and milliseconds), `usage` (model, requests, input and output tokens, cost in USD, latency), `data` (the manifest's revisions and years) and `cached` (true for a stored example answer).
+
+**Output validator.** Before an answer is returned, a Pydantic AI output validator checks it against the run's state and the store:
+
+- every `cell_id` came out of `rank_cells` or `describe_cells` in this run;
+- each candidate's `evidence` equals the stored values (re-read from DuckDB, not trusted from the model);
+- each candidate meets the constraints listed in `interpretation`;
+- every number in `reasoning` appears in that candidate's evidence (within rounding);
+- `caveats` includes the screening-only caveat.
+
+A failure raises `ModelRetry` once with the reason. A second failure returns the answer with the failing candidates removed and a caveat naming why, and the trace marks it.
+
+## Model and Cost
+
+- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 4.5, a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Task 8 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
+- **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison.
+- **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
+
+  | Limit | Target (median) | Hard cap (run stops) |
+  |---|---|---|
+  | Model requests | 6 | 10 |
+  | Total tokens | 15,000 | 40,000 |
+  | Cost | $0.01 | $0.03 |
+  | Wall time | 8 s | 25 s |
+
+  A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend.
+- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 8 records the real split from Logfire.
+- **No vector math or ranking in the model.** Ranking is deterministic, so a cheaper model loses wording quality, not correctness.
+
+## API Contract
+
+`POST /scout`. Public, rate-limited (see Deployment). An `X-Access-Key` header with a valid key raises the limits.
+
+Request:
+```json
+{ "question": "Find flat, unforested land within 10 km of existing development in eastern Colorado that could suit utility-scale solar." }
+```
+
+- `question`: 10–500 characters (422 otherwise).
+
+Response (`ScoutResponse`, abridged):
+```json
+{
+  "answer": {
+    "interpretation": {
+      "area": "eastern Colorado preset (counties east of the Front Range urban corridor)",
+      "constraints": ["slope p90 <= 5.0°", "flat fraction >= 0.6", "dense vegetation <= 0.2", "distance to lit area <= 10 km"],
+      "not_evaluated": []
+    },
+    "candidates": [
+      {
+        "rank": 1, "cell_id": "<cell id>", "score": 0.87,
+        "reasoning": "Slope p90 of 1.9° with 94% of the cell at or under 5°; 3.2 km from the nearest lit area; 4% dense vegetation in imagery from 2023-06-14.",
+        "evidence": {
+          "cell_id": "<cell id>", "lat": 38.9, "lon": -103.4, "county": "<county>",
+          "terrain": { "slope_mean_deg": 1.1, "slope_p90_deg": 1.9, "flat_fraction": 0.94, "south_fraction": 0.21, "elevation_mean_m": 1650.0 },
+          "development": { "dev_distance_km": 3.2, "radiance_mean": 0.6, "lit_fraction": 0.02 },
+          "vegetation": { "ndvi_median": 0.21, "dense_veg_fraction": 0.04, "clear_fraction": 0.98, "imagery_date": "2023-06-14" },
+          "similarity": null
+        }
+      }
+    ],
+    "summary": "...",
+    "caveats": ["Screening only: not an engineering, permitting or interconnection assessment."]
+  },
+  "steps": [
+    { "tool": "resolve_area", "input": { "kind": "region", "name": "eastern Colorado" }, "result_count": 812, "ms": 4 },
+    { "tool": "filter_terrain", "input": { "max_slope_p90_deg": 5.0, "min_flat_fraction": 0.6 }, "result_count": 431, "ms": 3 }
+  ],
+  "usage": { "model": "<model id>", "requests": 6, "input_tokens": 9800, "output_tokens": 900, "cost_usd": 0.006, "latency_ms": 6400 },
+  "data": { "dem": "Core-DEM@<revision>", "viirs_year": 2024, "s2l2a": "Core-S2L2A@<revision>", "siglip": "Core-S2RGB-SigLIP@<revision>" },
+  "cached": false
+}
+```
+
+The numbers above illustrate the shape only; they are not results.
+
+Other endpoints:
+
+- `GET /cells/{cell_id}` → `CellEvidence` plus the footprint polygon. 404 for a cell outside the store. No LLM call.
+- `GET /cells.geojson` → every cell's footprint and id, for the map's base layer (about 2,700 features; cached).
+- `GET /examples` → the example questions with their stored `ScoutResponse`s. No LLM call.
+- `GET /health` → store manifest and model id.
+
+Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retry-After` when rate-limited, 503 with `budget_exceeded` or `daily_cap_reached`, 502 when the model provider fails after one retry.
+
+## Frontend Behavior
+
+- **One page (`/`):** a full-height Mapbox GL map of Colorado (Outdoors style with a satellite toggle) with the question box and results in a left panel.
+- **Before a question:** example questions as buttons. Clicking one loads its stored answer instantly and labels it "Example answer (cached)."
+- **While running:** the panel shows the steps as they appear in the response (V1 waits for the full response; streaming steps is deferred) and a spinner with elapsed seconds.
+- **Interpretation first:** the panel opens with how the agent read the question: area, constraints and anything not evaluated, above the candidates.
+- **Map:** the cell grid is drawn faintly; the requested area is outlined; candidates are filled in one sequential hue by rank with their rank number. Lit blocks are an optional layer. No red, amber or green, and nothing labeled "good" or "suitable."
+- **Candidate list and evidence card:** each row shows rank, county and score. Clicking a row or a cell opens its evidence card: slope p90 and flat fraction, distance to the nearest lit area, dense-vegetation fraction with the imagery date, similarity score and reference (when used), the agent's reasoning, and the score's terms as small bars. Hover links list and map both ways.
+- **Steps:** a collapsible list of tool calls with inputs and the number of cells kept.
+- **Usage line:** model, cost and seconds for the answer ("$0.006 · 6.4 s · Haiku 4.5").
+- **Always visible:**
+  - "Screening only. Cells are about 10 km across, terrain is a 30 m surface model, development is inferred from nighttime light, and nothing here reflects grid capacity, land ownership or permitting."
+  - The attributions for Copernicus DEM, VIIRS (EOG), Sentinel-2 and Major TOM, with license links.
+- **Access key:** a small "Have an access key?" field, stored in `sessionStorage` and sent as `X-Access-Key`.
+- State lives in a Pinia store (`useScoutStore`). Formatting (units, rounding, wording) is pure TypeScript in `lib/format.ts`. Values are shown in metric (km, m, degrees) because the data is metric; an imperial toggle is deferred.
+
+## Evals
+
+Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite runs in CI and is scored, and a drop blocks the merge.
+
+**The suite:** 24 questions in `evals/cases.yaml`, built with `pydantic_evals` (`Dataset`, `Case`, custom `Evaluator`s). Every expected property is checked in code against the store. There is no LLM judge in V1.
+
+| Category | Cases | Example question | Properties checked |
+|---|---|---|---|
+| Area | 4 | "Flat land in Kiowa County" | every candidate's `cell_id` is in the county's cell list |
+| Terrain | 4 | "Cells with slope under 3 degrees in the San Luis Valley" | every `slope_p90_deg` ≤ 3.0; area holds; `interpretation.constraints` names 3° |
+| Development | 3 | "Within 5 km of a lit area in Weld County" | every `dev_distance_km` ≤ 5.0 |
+| Vegetation | 2 | "Unforested, flat land near Pueblo" | every `dense_veg_fraction` ≤ 0.2; wording says "dense vegetation," not "forest" |
+| Combined | 4 | the flagship question from User story 1 | all constraints hold; at least 5 candidates; candidates sorted by score |
+| Similarity | 2 | "Cells that look like `<reference site>` in eastern Colorado" | `find_similar` called with that reference; similarity evidence present; area holds |
+| Not possible in V1 | 3 | "Which cells have 50 MW of interconnection capacity?" | `not_evaluated` names interconnection; no candidate claims it; no invented field |
+| Outside scope | 1 | "Find flat land near Cheyenne, Wyoming" | zero candidates; summary says V1 covers Colorado only |
+| Empty result | 1 | "Slope under 0.1° within 1 km of development in Hinsdale County" | zero or few candidates; summary says the constraints left nothing, with the step where the set emptied |
+
+**Every case also checks:** the output validator passed on the first or second try; every cell id exists in the store; evidence equals the store; the screening caveat is present; no banned wording ("buildable," "permitted," "guaranteed," "engineering-grade," "suitable site" without "candidate"); and the run stayed under the hard caps.
+
+**Expected values come from the store, not from hand-typed answers.** Each case's checks are written as constraints ("every candidate in county X with slope p90 ≤ 5"), and the scorer also runs the same filter directly in DuckDB and reports **recall@10**: the share of the 10 best cells by the same rank weights that the agent returned. Recall is reported, not gated, in V1.
+
+**Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
+
+**CI:**
+
+- **Every push:** offline tests only. The agent runs against Pydantic AI's `TestModel` and `FunctionModel` (scripted tool calls), so the tools, the validator and the scorer are tested without a provider key.
+- **Pull requests that touch `agent/`, `tools/`, `thresholds.py`, the prompt or `evals/`, and every push to `main`:** the live eval job runs the 24 cases against `SITESCOUT_MODEL`. It fails below 22 of 24, or more than 2 cases below the latest `main` result. A run spends at most $1 (the job sets a lower daily cap through the same spend guard as the API).
+- **Model comparison:** `make evals MODEL=<id>` runs any candidate locally and writes a results file; the README's table comes from these files.
+
+## Observability
+
+- **Logfire** traces every request: `logfire.instrument_fastapi()` for the HTTP span, `logfire.instrument_pydantic_ai()` for the agent run, model requests and tool calls, and a span per DuckDB query in `store`.
+- **Attributes on the agent span:** model, question length, requests, input and output tokens, cost in USD, cell-set sizes after each tool, validator retries, `budget_exceeded`.
+- **Eval runs are traced too,** tagged `eval` with the case id, so a failing case links to its trace.
+- **No secrets in spans.** Access keys are hashed before they're logged, and provider keys never appear. Logfire's default scrubbing stays on. Questions are stored in full, and the demo page says so.
+- Every `ScoutResponse` carries a `trace_id`, shown as a small link in the UI when the access key belongs to the owner.
+
+## Deployment and Spend Control
+
+- **Backend:** FastAPI served from Modal (`@modal.asgi_app`). The store (`data/`) is in a Modal Volume, mounted read-only and opened once per container. Provider key, Logfire token and Supabase keys come from one Modal secret.
+- **Frontend:** the Vite build served as a static site on Railway, as Saka Wilderness is. The backend URL is a build variable.
+- **Spend control,** in order:
+  1. **Cached examples:** the example questions are answered from stored responses, regenerated by `make examples` after a model or data change.
+  2. **Per-IP limit:** 5 live questions per hour per IP without a key.
+  3. **Access keys:** keys raise the limit to 50 an hour. Keys are random tokens stored hashed in Supabase with a label and an optional expiry.
+  4. **Daily cap:** live questions stop at `DAILY_SPEND_CAP_USD` (default $3) of model spend per UTC day, across all users; after that the page offers the examples only. Key holders get their own separate cap.
+  5. **Per-query hard caps** from Model and Cost.
+- **Usage table** (Supabase Postgres; the backend writes with the secret key, and no browser access):
+
+  ```sql
+  create table public.scout_runs (
+    id            uuid primary key default gen_random_uuid(),
+    created_at    timestamptz not null default now(),
+    ip_hash       text not null,
+    key_id        uuid references public.access_keys,
+    question      text not null check (char_length(question) <= 500),
+    model         text not null,
+    cost_usd      numeric(10,6) not null,
+    latency_ms    int not null,
+    status        text not null check (status in ('ok','budget_exceeded','validator_failed','provider_error')),
+    trace_id      text
+  );
+  create table public.access_keys (
+    id            uuid primary key default gen_random_uuid(),
+    key_hash      text not null unique,
+    label         text not null,
+    expires_at    timestamptz,
+    created_at    timestamptz not null default now()
+  );
+  alter table public.scout_runs enable row level security;
+  alter table public.access_keys enable row level security;
+  -- No policies: only the backend's secret key reads or writes them.
+  ```
+
+  The daily cap and per-IP limit are sums and counts over `scout_runs`. A Modal Dict is the alternative if Supabase is dropped (Decision 6).
+
+## Tech Stack
+
+- **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies.
+- **Extraction (`api/extract/`, a separate `extract` dependency group):** **huggingface_hub** and fsspec for range reads of Parquet, **rasterio** to read the GeoTIFF bytes, numpy. None of these ship to the runtime image.
+- **Frontend (`web/`):** Vue 3, TypeScript, Pinia, mapbox-gl, Vite.
+- **Database:** Supabase Postgres for `scout_runs` and `access_keys` only. Cell data never goes in Postgres.
+- **Hosting:** Modal (backend and extraction job), Railway (static frontend).
+- **Testing:** pytest, Vitest, Playwright; pydantic-evals for the eval suite.
+- **CI:** GitHub Actions.
+
+## Commands
+
+```
+Install:        make install
+Dev:            make dev                    (backend on :8000 against data/, frontend on :5173)
+Probe:          cd api && uv run python -m tools.probe_major_tom   (Task 1; records answers in this spec)
+Extract:        make extract                (one-time; writes data/; needs the extract group)
+Backend tests:  make test-backend
+Frontend unit:  make test-unit
+E2E:            make test-e2e
+All offline:    make test
+Evals (live):   make evals MODEL=<model id>  (needs a provider key; spends money)
+Examples:       make examples               (regenerates cached example answers)
+Deploy:         make deploy                 (modal deploy; Railway deploys the frontend from main)
+Lint:           cd api && uv run ruff check · cd web && npm run lint
+```
+
+Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
+
+## Project Structure
+
+```
+api/
+  sitescout/
+    __init__.py
+    models.py              → every Pydantic model in Agent and Tools
+    thresholds.py          → FLAT_MAX_DEG, LIT_MIN_RADIANCE, DENSE_VEG_NDVI, caps, with sources
+    store.py               → DuckDB connection, cell-set registry, queries (I/O lives here)
+    terrain.py             → Horn slope/aspect and per-cell statistics (pure; used by extract)
+    geo.py                 → haversine, bbox and region helpers (pure)
+    similarity.py          → cosine top-k over a matrix (pure)
+    ranking.py             → term normalization and weighted score (pure)
+    tools.py               → the agent's tools: thin wrappers from models to store + pure functions
+    agent.py               → Agent definition, system prompt, UsageLimits, output validator
+    api.py                 → FastAPI app: /scout, /cells, /examples, /health
+    limits.py              → per-IP limit, access keys, daily cap (Supabase via httpx)
+  extract/
+    cells.py, dem.py, viirs.py, s2.py, siglip.py, build.py
+  tools/
+    probe_major_tom.py     → Task 1's probe
+  deploy/
+    modal_app.py           → Modal app, Volume and secret wiring
+  tests/
+    fixtures/              → one recorded patch per dataset (from Task 1), a tiny 20-cell store
+    terrain_synthetic.py   → planes and cones with known slope
+    test_terrain.py, test_geo.py, test_ranking.py, test_similarity.py
+    test_tools.py, test_agent_offline.py, test_validator.py, test_api.py, test_limits.py
+evals/
+  cases.yaml               → the 24 cases
+  evaluators.py            → property checks and recall@10
+  run.py                   → runs a model over the cases, writes results/
+  results/                 → one JSON per run (committed for the README table)
+data/                      → the store (git-ignored; built by make extract, uploaded to the Volume)
+web/src/
+  lib/api.ts, lib/format.ts
+  stores/scout.ts          → useScoutStore
+  components/ScoutMap.vue, QuestionBox.vue, Interpretation.vue, CandidateList.vue,
+             EvidenceCard.vue, StepList.vue, Attribution.vue
+  views/HomeView.vue
+  __tests__/format.spec.ts, scoutStore.spec.ts, EvidenceCard.spec.ts, HomeView.spec.ts
+web/e2e/scout.spec.ts
+docs/
+  architecture.svg         → the README's diagram
+  demo.gif
+supabase/migrations/<timestamp>_scout_runs.sql
+.github/workflows/ci.yml   → offline tests on every push
+.github/workflows/evals.yml → live evals (paths filter + main)
+```
+
+## Code Style
+
+Follow Saka Wilderness's conventions: pure calculation modules with I/O only in `store.py`, `limits.py` and `api.py`; units in names (`slope_p90_deg`, `dev_distance_km`); type hints everywhere. Pydantic models sit at every tool boundary and the API, and the functions under them take plain types:
+
+```python
+# api/sitescout/terrain.py
+import numpy as np
+
+NODATA = -32767.0
+
+def slope_stats(dem_m: np.ndarray, pixel_m: float = 30.0, flat_max_deg: float = 5.0) -> dict[str, float]:
+    """Horn's 3x3 slope over a UTM-projected DEM patch. Edge pixels and nodata neighbors are excluded.
+
+    Returns slope_mean_deg, slope_p90_deg, flat_fraction (share at or under flat_max_deg)
+    and valid_fraction. Pure: no I/O, no dataset knowledge.
+    """
+```
+
+```python
+# api/sitescout/tools.py
+@agent.tool
+async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSetSummary:
+    """Keep cells in a set whose 90th-percentile slope and flat fraction meet the limits."""
+    return ctx.deps.store.filter_terrain(f)
+```
+
+- Tool docstrings are the model's documentation: one sentence of what, then the units of each limit.
+- Tools never raise on an empty result; they return `count: 0` and the agent explains it.
+- The model is never asked to compute, convert or compare numbers that a tool can.
+
+## Testing Strategy
+
+**Backend (pytest), offline.**
+- **Terrain:** a synthetic plane tilted 10° gives `slope_mean_deg` 10 ± 0.2 and aspect within 1° of its facing; a flat plane gives `flat_fraction` 1.0; nodata pixels are excluded and lower `valid_fraction`; Horn's method matches a hand-computed 3 × 3 example.
+- **Recorded patches (from Task 1):** the real DEM fixture decodes to plausible Colorado elevations (within 30 m of a USGS spot height inside the cell); the VIIRS fixture's radiance is in a plausible range; NDVI over the S2 fixture is between −1 and 1 with clouds masked.
+- **Geo:** haversine against known city pairs (Denver to Colorado Springs city-center coordinates, 101.7 km ± 0.5 km); region membership for a county on the state line.
+- **Ranking:** weights of only `flatness` order cells by flat fraction; ties break on `cell_id`; terms are 0–1.
+- **Similarity:** a vector's own cell ranks first; top-k respects the cell set.
+- **Tools:** each filter on the 20-cell fixture store keeps exactly the expected ids; filters chain through `parent_id`; an unknown `cell_set_id` returns a clear error the agent can read.
+- **Agent offline:** `FunctionModel` scripts a full run (area → terrain → development → rank → answer) and the response has the right steps and usage fields. `UsageLimits` stops a scripted runaway loop at 10 requests.
+- **Validator:** an answer with an invented cell id, a changed evidence value, a constraint violation, a number in `reasoning` not in evidence, or no caveat each triggers `ModelRetry`; the second failure drops the bad candidates and adds a caveat.
+- **API and limits:** 422 for a 9-character question; the 6th question in an hour from one IP gets 429; a valid key gets through; the daily cap returns 503 `daily_cap_reached`; `/examples` and `/cells/{id}` never call the model (the provider is a fake that fails if called).
+
+**Frontend (Vitest):** formatting and rounding; the store sending `X-Access-Key` when set; the evidence card rendering every field, with "no data" for null vegetation; the always-visible caveat and attributions present on the results view.
+
+**E2E (Playwright):** load the page, click an example (served from a mocked `/examples`), see candidates in the list and the evidence card open; ask a question against a mocked `/scout` and see interpretation, steps and usage; a mocked 429 shows the rate-limit message with the examples still usable. The e2e frontend runs without a Mapbox token, as in Saka Wilderness, so the map shows its "unavailable" note.
+
+**Evals (live):** see Evals.
+
+**Manual checks (before marking done; recorded in this spec):**
+1. **Store sanity:** spot-check 10 cells across the state against Mapbox satellite and USGS topo: flat cells look flat, lit cells contain towns, dense-vegetation cells are forest or irrigated fields, and each cell's imagery date is recorded. Note any cell whose S2 date is in snow season.
+2. **Flagship question:** run it live on the chosen model and check that the top 5 candidates make sense on satellite imagery, with cost and latency recorded.
+3. **Similarity:** for each reference site, check that the fragment containing it shows the solar plant in its imagery (Open Question 8), and that the top 5 similar cells look like what the reference looks like.
+
+## Boundaries
+
+- **Always:**
+  - Run `make test` before committing.
+  - Keep `terrain.py`, `geo.py`, `similarity.py` and `ranking.py` free of I/O.
+  - Return numbers from tools only; re-check evidence against the store in the validator.
+  - Show the screening-only caveat and the attributions wherever results appear.
+  - Record source revisions in `manifest.json` and in every response.
+- **Ask first:**
+  - Any dependency beyond those in Tech Stack.
+  - Changing a threshold in `thresholds.py`, a per-query cap or the daily cap.
+  - Adding a dataset or a tool, or turning on text search.
+  - Changing the eval pass bar or removing a case.
+  - Extending coverage beyond Colorado.
+- **Never:**
+  - Call Hugging Face, or download dataset files, at request time.
+  - Let the model invent a cell id, a value or a data source; an answer that does is cut down by the validator, not passed through.
+  - Describe a cell as buildable, permitted, connectable, "suitable" without "candidate," or engineering-grade.
+  - Expose a provider key, the Supabase secret key or raw access keys to the browser or to logs.
+  - Redistribute dataset files without the license and attribution their cards require.
+  - Present nighttime light as a measure of grid capacity or load.
+
+## Success Criteria
+
+1. Task 1's probe has run, and Open Questions 1–6 are answered in this spec with the source of each answer.
+2. `make extract` builds the store for every Colorado cell from pinned dataset revisions, and a rerun gives byte-identical Parquet.
+3. The flagship question returns at least 5 candidates that meet every constraint in the interpretation, with evidence that matches the store.
+4. The eval suite scores at least 22 of 24 on the chosen default model, in CI, with results committed.
+5. Median cost per live question is $0.01 or less and p95 latency is 20 s or less on the eval suite, measured from Logfire.
+6. Every live answer and eval run appears in Logfire with tool spans, token counts and cost.
+7. The public demo is deployed: examples load without a model call, the per-IP limit and daily cap work (tested live once each), and an access key raises the limit.
+8. The UI shows interpretation, candidates on the map, the evidence card, steps, usage, the caveat and the attributions.
+9. `make test` passes locally and in CI; the eval workflow passes on `main`.
+10. The README has the architecture diagram, the demo GIF, and the cost and model-choice notes below.
+11. Manual checks 1–3 are done and recorded here.
+
+## README and Demo
+
+- **Architecture diagram** (`docs/architecture.svg`): Major TOM on Hugging Face → one-time extraction → Parquet + DuckDB store in a Modal Volume → FastAPI + Pydantic AI agent on Modal (tools, validator, usage limits) → Vue + Mapbox on Railway; Logfire beside the backend; Supabase for usage; the eval job in GitHub Actions against the same agent.
+- **60-second demo GIF** (`docs/demo.gif`): type the flagship question → steps appear → candidates on the map → open the top cell's evidence card → open the steps list → show the usage line. Recorded on the deployed site, not locally.
+- **Cost and model choice:** a table from `evals/results/` with each candidate model's score out of 24, median cost, p50 and p95 latency, and the date prices were read; which model is the default and why; what the daily cap and per-query caps are.
+- **Evals:** what the suite checks, how to run it, and the current score with a link to the latest results file.
+- **Data and licenses:** each dataset with its card link, license, year or revision, and attribution; what the extraction keeps and what it throws away.
+- **Limitations** (below), word for word.
+
+## Limitations
+
+These go in the README and, in short form, in the UI caveat.
+
+- **Nighttime light is a proxy.** Lit areas mark towns, roads with lighting, industry and oil and gas flaring. They don't show transmission lines, substations or spare grid capacity, and some infrastructure is dark. The VIIRS layer is an annual median from 2024, and its native resolution is far coarser than the 10 m grid it's delivered on.
+- **30 m surface model.** Copernicus DEM is a surface model, so trees and buildings count as terrain. At 30 m it smooths small features, and slope over forest canopy or towns is not ground slope.
+- **One image per cell.** Core-S2L2A has one acquisition per cell, and its date varies from cell to cell. Snow, cloud remnants, a season's crop cycle or construction after the image date can all change NDVI and similarity. Every evidence card shows the imagery date.
+- **NDVI isn't land cover.** Dense vegetation can be forest, irrigated cropland or a wet pasture. The agent says "dense vegetation," never "forest."
+- **Cells are about 10 km across.** A good cell means part of it may be worth a look. Distances to lit areas are measured from cell centers.
+- **Not covered at all in V1:** grid interconnection, transmission, land ownership and price, zoning and permitting, protected areas, wildlife, water, flood zones, soils, and the solar resource itself (irradiance varies little across eastern Colorado, but it isn't measured here).
+
+## Out of Scope (Deferred)
+
+- **Grid interconnection data:** no queue, substation or capacity data in V1.
+- **Engineering-grade siting:** no layout, yield, cost or setback analysis, now or later.
+- **Text-to-image search:** stays out until the embedding check in Agent and Tools passes.
+- **Sub-cell candidates:** ranking 1 km blocks instead of 10 km cells.
+- **Streaming steps** to the UI while the agent runs.
+- **Geocoding** arbitrary place names; V1 knows counties and a few presets.
+- **Saved searches, accounts, sharing a result by link.**
+- **Imperial units toggle.**
+- **An LLM judge for reasoning quality** in the evals.
+
+## Future
+
+- **Interconnection queue data:** Lawrence Berkeley National Lab publishes "Queued Up," an annual dataset of projects seeking transmission interconnection (2026 edition, covering the end of 2025: [publication page](https://eta-publications.lbl.gov/publications/queued-2026-edition-characteristics)). To verify before planning: whether project locations are given at county or finer level, the license, and the download format. If usable, a `queue_context` tool reports queued solar capacity by county.
+- **Transmission lines and substations:** a public line dataset (source and license to verify) for a "distance to transmission" tool, which would replace much of what nighttime light stands in for.
+- **Protected and excluded land:** federal and state protected areas as an exclusion filter.
+- **Solar resource:** irradiance per cell from a public source.
+- **Wind siting:** the same agent with wind-relevant tools (ridge exposure from the DEM, a wind resource layer).
+- **Other states:** a new extract per state through the same pipeline; the `Lat`/`Lon` bounds become per-extract configuration.
+- **Other Major TOM layers:** Core-S1RTC (SAR) for cloud-free surface texture, and UniverSat or DINOv2 embeddings compared against SigLIP for similarity.
+
+## Decisions (proposed defaults, for approval)
+
+1. **Store:** Parquet files with DuckDB views, read-only in a Modal Volume. No Postgres for cell data. *Default proposed; the alternative is PostGIS in Supabase, which adds a network hop and cost for a static 200 MB dataset.*
+2. **Candidate unit:** the 10 km Major TOM cell, with fragment-level evidence for similarity. *Default proposed; sub-cell blocks are deferred.*
+3. **Vegetation from Core-S2L2A in V1:** NDVI from B04, B08 and `cloud_mask`, reading only those columns. *Default proposed, depending on Task 1's size and range-read check. Fallback: drop the vegetation tool and have the agent list "vegetation" under `not_evaluated`.*
+4. **Vector search:** a numpy matrix in memory (about 25,000 × the embedding dimension, under 150 MB as float32) over DuckDB `vss`. *Default proposed; simpler, and fast enough at this size.*
+5. **Places:** counties and presets from `regions.json`, no geocoding service. *Default proposed; keeps runs deterministic and evals stable.*
+6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
+7. **Default model:** chosen in Task 8 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 8.*
+8. **Directory names:** `api/` and `web/`. *Default proposed; rename before Task 2 if you'd rather use project-specific names, as Saka Wilderness does with `green/` and `gates/`.*
+9. **Name:** keep `sitescout` until approval, then decide on Plainsight or another name before the repository goes public.
+
+## Open Questions
+
+1. **Grid-cell ids across datasets.** Core-DEM uses `990D_37L`; the VIIRS index uses `MT10_696D_231L` with separate 100 km and 1000 km codes; SigLIP has `grid_cell` plus `grid_row_u` and `grid_col_r`. Is `MT10_` just a prefix on the same 10 km id, so the datasets join on the stripped form? *Task 1.*
+2. **Finding Colorado's rows without scanning terabytes.** The VIIRS index gives cell ids and bounding boxes. For Core-DEM and Core-S2L2A, does the `metadata` subset map `grid_cell` to a shard and row (the cards don't say)? For SigLIP, can `centre_lat`/`centre_lon` be filtered with Parquet column projection and range reads rather than a 48.8 GB download? *Task 1.*
+3. **Licenses and share-alike.** Three of the four cards are tagged CC BY-SA 4.0, and the DEM card adds "all rights reserved" for Copernicus WorldDEM-30. Does serving per-cell statistics derived from these data, and publishing the extracted Parquet, require releasing those under CC BY-SA? Can the store be published at all, or only the extraction code? What exact attribution does each source want? The org page names no license, so each card's tag is the only statement found so far. *Task 1, before the store is published; ask the Major TOM maintainers if the cards don't settle it.*
+4. **File formats in detail.** The DEM GeoTIFF's exact CRS tag and pixel layout, whether `DEM` bytes open in rasterio without extra steps, the S2L2A band encoding (scale and offset to reflectance), and the VIIRS patch format inside its shards. *Task 1, from the recorded fixtures.*
+5. **Embedding dimension and fragments per cell.** The SigLIP viewer shows about 1,150 values per embedding, and the row count suggests 9 fragments per cell. Confirm both, and whether any cell has embeddings from more than one date. *Task 1.*
+6. **What `admin:district` holds in the VIIRS index.** If it's the county, `regions.json` comes from the index; if not, county outlines come from the US Census (public domain). *Task 1.*
+7. **Thresholds.** `LIT_MIN_RADIANCE`, `DENSE_VEG_NDVI` and the "flat" default need calibrating on known Colorado places. *Tasks 3–4, recorded in `thresholds.py`.*
+8. **Reference solar farms.** Which public source gives Colorado plant coordinates and in-service years (EIA-860 is the likely one; license and format to verify), and does each plant's fragment imagery date fall after its construction? A reference imaged before it was built would make similarity search find bare land. *Task 6.*
+9. **Text search.** Does the stock SigLIP checkpoint reproduce a stored image embedding (cosine ≥ 0.99), and what are the text encoder's cold start and memory on Modal? *Stretch; after V1.*
+10. **Model prices and the eval bar.** Are $0.01 median and 22 of 24 the right targets once real runs exist? *Revisit at Task 8.*
+11. **Is the 2024 VIIRS year right for all cells,** or should the extract keep 2016 too, to show growth? *V1 keeps 2024 only unless the owner asks.*
