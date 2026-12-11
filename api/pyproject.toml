@@ -11,7 +11,7 @@ dependencies = [
     "numpy>=2.2",
     "pyarrow>=21",
     "pydantic>=2.11",
-    "pydantic-ai-slim>=2.80",
+    "pydantic-ai-slim[anthropic]>=2.80",
 ]
 
 [dependency-groups]

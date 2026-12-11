@@ -143,11 +143,12 @@ def file_stem(model: str, date: str) -> str:
 
 
 def markdown_summary(record: dict[str, Any]) -> str:
-    s, score = record["summary"], record["score"]
+    score = record["score"]
+    s = {k: "n/a" if v is None else v for k, v in record["summary"].items()}
     lines = [
         f"## sitescout evals: {record['model']} ({record['date']})",
         "",
-        f"**{score['passed']} of {score['total']} cases passed.** Mean cost ${s['mean_cost_usd']}, "
+        f"**{score['passed']} of {score['total']} cases passed.** Mean cost (USD) {s['mean_cost_usd']}, "
         f"p50 {s['p50_latency_ms']} ms, p95 {s['p95_latency_ms']} ms, mean tool calls {s['mean_tool_calls']}, "
         f"mean recall@10 {s['mean_recall_at_10']}.",
         "",

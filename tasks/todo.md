@@ -425,11 +425,11 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Acceptance criteria:**
 - [x] 24 cases with the spec's category counts; no hand-typed expected cell ids
 - [x] The scorer is tested offline against scripted good and bad answers
-- [ ] A live run writes `evals/results/<model>-<date>.json` with the score, cost, latencies and recall@10
+- [x] A live run writes `evals/results/<model>-<date>.json` with the score, cost, latencies and recall@10
 
 **Verification:**
 - [x] Tests pass: `cd api && uv run pytest tests/test_evaluators.py`
-- [ ] Live (ask first): `make evals MODEL=<id>` on one candidate
+- [x] Live (ask first): `make evals MODEL=<id>` on one candidate
 
 **Dependencies:** Task 16
 
