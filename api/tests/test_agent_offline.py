@@ -13,7 +13,15 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import UsageLimits
 
 from sitescout import thresholds
-from sitescout.agent import SYSTEM_PROMPT, BudgetExceeded, StepRecorder, run_scout, scout_agent, usage_limits
+from sitescout.agent import (
+    SYSTEM_PROMPT,
+    BudgetExceeded,
+    StepRecorder,
+    run_scout,
+    scout_agent,
+    thinking_settings,
+    usage_limits,
+)
 from sitescout.models import SCREENING_CAVEAT, SiteScoutAnswer
 from sitescout.store import Store
 from tests.fixtures.build_fixture_store import STORE_DIR
@@ -51,11 +59,8 @@ def answer_from(ranked: dict[str, Any]) -> dict[str, Any]:
         },
         "candidates": [
             {
-                "rank": c["rank"],
                 "cell_id": c["evidence"]["cell_id"],
-                "score": c["score"],
                 "reasoning": f"Flat fraction {c['evidence']['terrain']['flat_fraction']}.",
-                "evidence": c["evidence"],
             }
             for c in ranked["cells"]
         ],
@@ -149,6 +154,45 @@ def test_usage_limits_are_the_hard_caps() -> None:
     assert limits.request_limit == thresholds.MAX_MODEL_REQUESTS == 10
     assert limits.total_tokens_limit == thresholds.MAX_TOTAL_TOKENS
     assert float(limits.cost_limit) == thresholds.MAX_COST_USD
+
+
+def test_the_agent_caches_the_prompt_prefix() -> None:
+    # Pydantic AI resolves cache and thinking before the model sees them, so check the settings, not the requests
+    assert scout_agent.model_settings == {"cache": True}
+
+
+@pytest.mark.parametrize(
+    ("level", "env", "expected"),
+    [
+        (None, None, None),
+        ("low", None, "low"),
+        ("off", None, False),
+        (None, "minimal", "minimal"),
+        ("high", "minimal", "high"),
+    ],
+)
+async def test_the_run_passes_the_thinking_level(
+    store: Store, monkeypatch: pytest.MonkeyPatch, level: str | None, env: str | None, expected: object
+) -> None:
+    seen = []
+    real_iter = scout_agent.iter
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("model_settings"))
+        return real_iter(*args, **kwargs)
+
+    monkeypatch.setattr(scout_agent, "iter", spy)
+    if env is None:
+        monkeypatch.delenv("SITESCOUT_THINKING", raising=False)
+    else:
+        monkeypatch.setenv("SITESCOUT_THINKING", env)
+    await run_scout(QUESTION, store, model=FunctionModel(scripted), thinking=level)
+    assert seen == [None if expected is None else {"thinking": expected}]
+
+
+def test_an_unknown_thinking_level_is_a_clear_error() -> None:
+    with pytest.raises(ValueError, match="SITESCOUT_THINKING"):
+        thinking_settings("lots")
 
 
 async def test_a_runaway_loop_stops_at_10_requests(store: Store) -> None:

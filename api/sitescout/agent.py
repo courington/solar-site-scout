@@ -2,7 +2,9 @@
 
 run_scout() answers one question: it runs the agent over the store's tools under the per-query hard caps
 (UsageLimits for requests, tokens and cost; a wall-time timeout), records each tool call as a Step, and
-traces the run in one "scout run" span. The model comes from SITESCOUT_MODEL unless the caller passes one.
+traces the run in one "scout run" span. The model writes an AgentAnswer (cell ids and reasoning); the run's
+SiteScoutAnswer attaches each candidate's stored evidence and rank score. The model comes from SITESCOUT_MODEL
+and its thinking level from SITESCOUT_THINKING, unless the caller passes them.
 """
 
 import asyncio
@@ -19,6 +21,7 @@ from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.toolsets import WrapperToolset
 from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai.usage import UsageLimits
@@ -26,6 +29,7 @@ from pydantic_ai.usage import UsageLimits
 from sitescout import thresholds as t
 from sitescout.models import (
     SCREENING_CAVEAT,
+    AgentAnswer,
     CellSetSummary,
     DistanceResult,
     RankResult,
@@ -36,7 +40,7 @@ from sitescout.models import (
 )
 from sitescout.store import Store
 from sitescout.tools import ScoutDeps, scout_tools
-from sitescout.validator import validate_output
+from sitescout.validator import build_answer, validate_output
 
 SYSTEM_PROMPT = f"""\
 You are sitescout. You do first-pass desk screening for utility-scale solar in Colorado: you turn a plain-English \
@@ -46,7 +50,9 @@ siting.
 Scope
 - V1 covers Colorado only: latitude {t.CO_MIN_LAT} to {t.CO_MAX_LAT}, longitude {t.CO_MIN_LON} to {t.CO_MAX_LON}. \
 For a place outside Colorado, call no tools; answer with zero candidates, a summary saying V1 covers Colorado only, \
-and the place under not_evaluated. A tool error naming one of those bounds means the point is outside Colorado.
+and the place under not_evaluated. A place named with another state is outside Colorado, even \
+when a Colorado county or town has the same name. Don't screen a nearby or same-named Colorado area instead; you \
+may suggest one in the summary. A tool error naming one of those bounds means the point is outside Colorado.
 - The data covers terrain, distance to nighttime light, vegetation and image similarity. Anything else the question \
 asks about (grid interconnection, land ownership, zoning, irradiance, wildlife) goes under not_evaluated.
 
@@ -63,22 +69,27 @@ interpretation.constraints.
 
 Numbers and ids
 - Never compute, estimate or invent a number, cell_id or data source. Every number you write comes from a tool \
-result. Copy each candidate's cell_id, score and evidence exactly from rank_cells or describe_cells.
+result.
+- A candidate is a cell_id that rank_cells or describe_cells returned, with your reasoning. The server attaches \
+its score and evidence, so don't repeat them.
 - In reasoning, quote only numbers that appear in that candidate's evidence.
 - A score is a relative rank score; report it with its terms, never as a probability or a percentage chance.
+- For anything under not_evaluated, say only that V1 has no data on it. Don't describe any cell as having or \
+lacking it (no "outside the floodplain", no capacity in MW), and write no figures for it, not even one from the \
+question.
 
 Wording
-- Call every result a candidate. Never call a cell buildable, permitted, connectable or engineering-grade, and \
-never "suitable" without "candidate".
+- Call every result a candidate. Never write "buildable", "permitted", "guaranteed", "connectable" or \
+"engineering-grade", not even to say what isn't known, and avoid "suitable" and "suitability" altogether.
 - Nighttime light is a proxy for development (towns, roads, industry), not grid capacity or load.
 - Say "dense vegetation", never "forest": NDVI can't tell forest from irrigated fields or green pasture.
 - When a candidate's imagery is winter or it has snow_risk, say snow may hide vegetation there.
 - A find_similar search finds land that looks like the area around the reference, not land with solar panels.
 
 Answer
-- interpretation: the area; each limit applied as one constraint written as field, operator and number, the way \
-the tools' applied text reads (for example "slope_p90_deg <= 5.0", "dev_distance_km <= 10.0"); and what wasn't \
-evaluated.
+- interpretation: the area; each limit a filter tool applied, as one constraint copied from its applied text (for \
+example "slope_p90_deg <= 5.0", "dev_distance_km <= 10.0"); and what wasn't evaluated. A rank weight is not a \
+constraint: don't list one, and never list a limit no filter applied.
 - Each answer is checked against the tools' results and the store. If it comes back with reasons, fix exactly \
 those and answer again.
 - caveats must include this sentence exactly: "{SCREENING_CAVEAT}"
@@ -132,15 +143,29 @@ def result_count(result: Any) -> int | None:
 
 
 scout_agent = Agent(
-    output_type=SiteScoutAnswer,
+    output_type=AgentAnswer,
     deps_type=ScoutDeps,
     toolsets=[StepRecorder(scout_tools)],
     instructions=SYSTEM_PROMPT,
     name="sitescout",
     # The validator's one retry, plus one for an answer that doesn't fit the schema (SPEC.md, output validator)
     retries={"output": 2},
+    # Cache the stable prefix (instructions and tool schemas) and the growing history: every request resends them
+    model_settings=ModelSettings(cache=True),
 )
 scout_agent.output_validator(validate_output)
+
+
+THINKING_LEVELS = ("off", "minimal", "low", "medium", "high")
+
+
+def thinking_settings(level: str | None) -> ModelSettings | None:
+    """The run's thinking setting: a level from THINKING_LEVELS, or None for the model's default."""
+    if level is None or level == "":
+        return None
+    if level not in THINKING_LEVELS:
+        raise ValueError(f"SITESCOUT_THINKING must be one of {', '.join(THINKING_LEVELS)}, not {level!r}.")
+    return ModelSettings(thinking=False if level == "off" else level)
 
 
 def usage_limits() -> UsageLimits:
@@ -203,16 +228,19 @@ async def run_scout(
     model: Model | str | None = None,
     limits: UsageLimits | None = None,
     wall_seconds: float = t.MAX_WALL_SECONDS,
+    thinking: str | None = None,
 ) -> ScoutRun:
     """Answer one question. Raises BudgetExceeded when a hard cap stops the run."""
     model = model or os.environ.get("SITESCOUT_MODEL")
+    thinking = thinking or os.environ.get("SITESCOUT_THINKING") or None
+    settings = thinking_settings(thinking)
     if not model:
         raise RuntimeError("SITESCOUT_MODEL is not set; give a Pydantic AI model id such as 'anthropic:<model>'.")
     deps = ScoutDeps(store=store)
     name = model_id(model)
     start = time.perf_counter()
     run = None
-    with logfire.span("scout run", model=name, question_length=len(question)) as span:
+    with logfire.span("scout run", model=name, thinking=thinking or "default", question_length=len(question)) as span:
 
         def usage() -> Usage:
             u = run.usage if run is not None else None
@@ -245,7 +273,7 @@ async def run_scout(
         try:
             async with asyncio.timeout(wall_seconds):
                 async with scout_agent.iter(
-                    question, deps=deps, model=model, usage_limits=limits or usage_limits()
+                    question, deps=deps, model=model, usage_limits=limits or usage_limits(), model_settings=settings
                 ) as run:
                     async for _ in run:
                         pass
@@ -261,7 +289,7 @@ async def run_scout(
         finish(u, None)
         trace_id = format(span.get_span_context().trace_id, "032x")
     return ScoutRun(
-        answer=run.result.output,
+        answer=build_answer(deps, run.result.output),
         steps=deps.steps,
         usage=u,
         trace_id=trace_id,
