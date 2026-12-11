@@ -596,6 +596,28 @@ Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad ques
   - CI's `web` job lints, type-checks, tests and builds.
 - **For Task 24:** a `Candidate` carries its score but not the score's terms (`RankedCell.terms` stops at the agent). The evidence card's term bars need `terms` added to `Candidate` in `models.py`, a gated file, so that change needs a fresh eval run (ask first).
 
+*Built in Task 23 (`HomeView.vue`, `ScoutMap.vue`, `QuestionBox.vue`, `Attribution.vue`):*
+
+- **Layout:** the question and results in a left panel (about 400 px), the map filling the rest at full height. Under 760 px wide, the map stacks above the panel.
+- **Question box:** Enter asks and Shift+Enter adds a line. Ask stays disabled outside 10–500 characters, with a hint under the box.
+  - While a question runs, a spinner counts whole seconds ("Screening… 12 s"). The count comes from the store's start time, so it can't drift.
+  - The example questions sit under the box as buttons ("Or open an example answer (no cost)"). One opens its stored answer at once, labelled "Example answer (cached)".
+- **Map:** Mapbox Outdoors (`outdoors-v12`) with a Satellite toggle (`satellite-streets-v12`), fitted to Colorado, with zoom buttons and a metric scale.
+  - The cell grid from `/cells.geojson` is drawn as thin, faint lines: dark grey on Outdoors, white on Satellite. It's added again after each style switch, because Mapbox drops custom layers when the style changes.
+  - mapbox-gl and its CSS load only when `VITE_MAPBOX_TOKEN` is set, and `/cells.geojson` is fetched only then. Without a token, the map's area shows "Map unavailable: no Mapbox token is set. Questions and answers still work." A token Mapbox refuses (401 or 403) shows a similar note.
+- **Results, for now:** the summary and a plain ranked list (rank, county, cell id, score). Task 24 replaces it with the interpretation, the candidate list, the map fills and the evidence card. An error shows its message; Task 25 adds the rate-limit wording.
+- **Caveat and attributions:** `Attribution.vue` comes in this task rather than Task 25, because results now appear and the Boundaries require both wherever they do.
+  - It shows the caveat and each dataset's card link, license link and credit, in every state.
+  - The wording is in `lib/copy.ts`. It follows the dataset cards until Open Question 3 settles the exact attribution.
+- **`make dev`** runs the backend and the frontend together (`make -j2 dev-api dev-web`), and Ctrl-C stops both. `make dev-api` and `make dev-web` run one each. A Mapbox token for local runs goes in `web/.env.local`, which is git-ignored.
+- **Tooling:** jsdom and `@vue/test-utils` for component tests. `HomeView.spec.ts` covers an example opening without a request, the spinner's count, Enter and Shift+Enter, the 10-character minimum, the page without a token, an error with the examples still usable, and the caveat and attributions before and after an answer.
+
+*Manual check (2026-12-11):* `make dev` against the full store, in a desktop browser.
+- **Without a token:** the four examples load through Vite's proxy, the map area shows its note, and the console has no errors. The flagship example opens at once, labelled "Example answer (cached)", with its 10 ranked cells.
+- **Live question:** one question ran through the page on Haiku 5.5, thinking off, for about $0.003. The local backend had no Supabase, so nothing was written to `scout_runs`. My text selection slipped, so the question sent was the example's text with "Flat, unforested land within 15 km of a lit area in Weld County" inserted into it. The spinner counted up ("Screening… 3 s"), then the summary and 10 Weld candidates replaced it, with no cached label.
+- **With the owner's token in `web/.env.local`:** Outdoors loads fitted to Colorado and the grid is drawn faintly over the state. Satellite redraws the grid in white, and switching back to Outdoors redraws it again. The console has no errors.
+- **Found and fixed:** the first run with a token drew no grid. `/cells.geojson` arrived after the style's load event, while `map.isStyleLoaded()` was still false because tiles were loading, so the grid was skipped. The map now tracks its own style-ready flag.
+
 ## Evals
 
 Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite is run on every change to the agent and scored, CI checks the result, and a drop blocks the merge.

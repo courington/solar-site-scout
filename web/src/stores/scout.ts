@@ -11,6 +11,7 @@ import {
   api as defaultApi,
   type Api,
   type Candidate,
+  type CellFeatureCollection,
   type Example,
   type ScoutResponse,
 } from '../lib/api'
@@ -34,6 +35,8 @@ export const useScoutStore = defineStore('scout', () => {
   const startedAt = ref<number | null>(null) // Date.now() when a live question was sent
   const examples = shallowRef<Example[]>([])
   const examplesError = shallowRef<ApiError | null>(null)
+  const cellGrid = shallowRef<CellFeatureCollection | null>(null) // every cell's footprint, for the map
+  const cellGridError = shallowRef<ApiError | null>(null)
   const accessKey = ref('') // kept in memory; Task 25 keeps it for the tab session
   const selectedCellId = ref<string | null>(null)
   const hoveredCellId = ref<string | null>(null)
@@ -68,6 +71,17 @@ export const useScoutStore = defineStore('scout', () => {
       examplesError.value = null
     } catch (e) {
       examplesError.value = asApiError(e)
+    }
+  }
+
+  /** Fetch the cell grid once; the map calls this only when it can draw. */
+  async function loadCellGrid(): Promise<void> {
+    if (cellGrid.value) return
+    try {
+      cellGrid.value = await client.cells()
+      cellGridError.value = null
+    } catch (e) {
+      cellGridError.value = asApiError(e)
     }
   }
 
@@ -120,6 +134,8 @@ export const useScoutStore = defineStore('scout', () => {
     startedAt,
     examples,
     examplesError,
+    cellGrid,
+    cellGridError,
     accessKey,
     selectedCellId,
     hoveredCellId,
@@ -131,6 +147,7 @@ export const useScoutStore = defineStore('scout', () => {
     hasAccessKey,
     selectedCandidate,
     loadExamples,
+    loadCellGrid,
     showExample,
     ask,
     setAccessKey,
