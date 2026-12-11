@@ -1,11 +1,25 @@
 """Logfire setup (SPEC.md, Observability).
 
-configure() is called once at startup by the API and by scripts. Spans go to Logfire only when LOGFIRE_TOKEN is
-set; with console=True they also print locally, which is how to see a run's trace without an account.
+configure() is called once at startup by the API and by scripts. Spans go to Logfire only when a write token is
+present: LOGFIRE_TOKEN, or the project credential `logfire-cli init` saved in .logfire/ at the repo root. With
+console=True they also print locally, which is how to see a run's trace without an account.
 Logfire's default scrubbing stays on, and nothing here logs a provider key.
 """
 
+import os
+from pathlib import Path
+
 import logfire
+
+SERVICE_NAME = "sitescout"
+
+# `logfire-cli init` writes the credential at the repo root, but commands run from api/, where the SDK's default
+# `.logfire` lookup would miss it. LOGFIRE_CREDENTIALS_DIR, when set, wins.
+REPO_CREDENTIALS_DIR = Path(__file__).resolve().parents[2] / ".logfire"
+
+
+def credentials_dir() -> Path:
+    return Path(os.environ.get("LOGFIRE_CREDENTIALS_DIR") or REPO_CREDENTIALS_DIR)
 
 
 def instrument() -> None:
@@ -15,8 +29,9 @@ def instrument() -> None:
 
 def configure(console: bool = False) -> None:
     logfire.configure(
-        service_name="sitescout",
+        service_name=SERVICE_NAME,
         send_to_logfire="if-token-present",
         console=None if console else False,
+        data_dir=credentials_dir(),
     )
     instrument()
