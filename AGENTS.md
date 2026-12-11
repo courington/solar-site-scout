@@ -6,7 +6,7 @@ Quick routing guide for AI agents working in this repo. Start here, then open th
 
 **Source of truth:** [`SPEC.md`](SPEC.md) (approved). Plan: [`tasks/plan.md`](tasks/plan.md). Task list: [`tasks/todo.md`](tasks/todo.md).
 
-**Status:** Tasks 1–17 are merged; Task 18 (model choice and the live eval workflow) is in progress. Parts of the layout below (`api/deploy/`, `web/`) are still the plan, not the tree.
+**Status:** Tasks 1–19 are merged (the agent, evals and the HTTP API); Task 20 (rate limits, access keys and the spend cap) is next. Parts of the layout below (`api/deploy/`, `web/`) are still the plan, not the tree.
 
 ## How work happens here
 

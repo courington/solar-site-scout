@@ -479,13 +479,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** `api.py` with `/scout`, `/cells/{id}`, `/cells.geojson`, `/examples` and `/health`. Add `ScoutResponse` (answer, steps, usage, data, cached, trace_id), the status codes in the spec, and a 502 after one provider retry. Freeze the response contract for the web tasks.
 
 **Acceptance criteria:**
-- [ ] A 9-character question gets 422; an unknown cell gets 404
-- [ ] `/examples` and `/cells/{id}` never call the model (the test provider fails if called)
-- [ ] The response for a scripted run matches the spec's example shape
+- [x] A 9-character question gets 422; an unknown cell gets 404
+- [x] `/examples` and `/cells/{id}` never call the model (the test provider fails if called)
+- [x] The response for a scripted run matches the spec's example shape (checked against the JSON block in SPEC.md)
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_api.py`
-- [ ] Manual check: `make dev` and one live question with a local key
+- [x] Tests pass: `cd api && uv run pytest tests/test_api.py`
+- [x] Manual check: `make dev` and one live question with a local key (2026-12-11; recorded in SPEC.md, API Contract)
 
 **Dependencies:** Checkpoint 5
 
