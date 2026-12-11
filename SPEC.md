@@ -383,6 +383,7 @@ class Candidate(BaseModel):
     rank: int                          # 1 = best; by rank score, then cell_id
     cell_id: CellId
     score: float | None                # the rank_cells score; None for a cell only describe_cells returned
+    terms: dict[RankTerm, float] = {}  # the score's 0-1 terms from rank_cells; empty when there's no score
     reasoning: str = Field(max_length=400)
     evidence: CellEvidence
 
@@ -496,6 +497,7 @@ Response (`ScoutResponse`, abridged):
     "candidates": [
       {
         "rank": 1, "cell_id": "<cell id>", "score": 0.87,
+        "terms": { "flatness": 0.94, "low_vegetation": 0.96, "near_development": 0.68 },
         "reasoning": "Slope p90 of 1.9° with 94% of the cell at or under 5°; 3.2 km from the nearest lit area; 4% dense vegetation in imagery from 2023-06-14.",
         "evidence": {
           "cell_id": "<cell id>", "lat": 38.9, "lon": -103.4, "county": "<county>",
@@ -594,7 +596,7 @@ Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad ques
 - **Tooling:** TypeScript 6.0, because typescript-eslint doesn't support 7 yet. vue-tsc type-checks; ESLint runs eslint-plugin-vue with typescript-eslint's type-checked rules; Vitest runs the unit tests. Node 26, from `web/.nvmrc`.
   - `make test-unit` runs Vitest, and `make test` runs it after pytest. `make lint` adds ESLint and the type check.
   - CI's `web` job lints, type-checks, tests and builds.
-- **For Task 24:** a `Candidate` carries its score but not the score's terms (`RankedCell.terms` stops at the agent). The evidence card's term bars need `terms` added to `Candidate` in `models.py`, a gated file, so that change needs a fresh eval run (ask first).
+- **Score terms:** Task 24 adds `terms` to `Candidate` for the evidence card's bars (below).
 
 *Built in Task 23 (`HomeView.vue`, `ScoutMap.vue`, `QuestionBox.vue`, `Attribution.vue`):*
 
@@ -617,6 +619,38 @@ Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad ques
 - **Live question:** one question ran through the page on Haiku 5.5, thinking off, for about $0.003. The local backend had no Supabase, so nothing was written to `scout_runs`. My text selection slipped, so the question sent was the example's text with "Flat, unforested land within 15 km of a lit area in Weld County" inserted into it. The spinner counted up ("Screening… 3 s"), then the summary and 10 Weld candidates replaced it, with no cached label.
 - **With the owner's token in `web/.env.local`:** Outdoors loads fitted to Colorado and the grid is drawn faintly over the state. Satellite redraws the grid in white, and switching back to Outdoors redraws it again. The console has no errors.
 - **Found and fixed:** the first run with a token drew no grid. `/cells.geojson` arrived after the style's load event, while `map.isStyleLoaded()` was still false because tiles were loading, so the grid was skipped. The map now tracks its own style-ready flag.
+
+*Built in Task 24 (`Interpretation.vue`, `CandidateList.vue`, `EvidenceCard.vue`, `ScoutMap.vue`):*
+
+- **Score terms reach the answer.** `Candidate` gains `terms` (owner-approved 2026-12-11): the 0–1 terms `rank_cells` gave that cell, or `{}` for a cell only `describe_cells` returned.
+  - `tools.py` keeps each ranked cell's terms in `ScoutDeps.ranked_terms`, beside its score, and the validator attaches them.
+  - The model never sees or writes them: `AgentAnswer` and the tools' results are unchanged.
+  - These are gated files, so the change carries a fresh eval run: `anthropic_claude-haiku-5-5-thinking-off-2026-12-11-3.json`, 24 of 24 for $0.039, with a mean recall@10 of 0.49.
+  - The stored examples were regenerated locally for $0.0063 so that their cards have terms too. The Modal Volume still has the old ones until the next `make upload-data` (ask first).
+- **The answer reads in order:** the "Example answer (cached)" label when it applies, how the question was read, the summary, the candidates, the open evidence card, then the answer's own caveats.
+  - **How the question was read:** the area, the constraints, and anything not evaluated.
+  - **Candidate list:** each row shows rank on its map color, county, cell id and score, with a note that the score is relative and isn't a probability.
+- **Map:**
+  - Candidates are filled in one sequential blue scale, darkest for rank 1 (`lib/palette.ts`, shared with the list), with the rank number at each cell's center. The map fits to the candidates.
+  - Hovering a candidate on the map outlines it and highlights its row; hovering a row outlines its cell. Clicking any cell outlines it and opens its card.
+  - A cell that isn't a candidate is looked up with `/cells/{id}`, and only the latest click's lookup is kept. Its card says "Not a candidate in this answer."
+  - The card scrolls into view on selection, and the × closes it.
+  - The requested area isn't outlined yet: the response names the area but carries no geometry for it.
+- **Evidence card:** every `CellEvidence` field.
+  - Terrain: slope p90 and mean, flat and south-facing shares, mean elevation.
+  - Development, headed "from nighttime light": distance to the nearest lit area with the VIIRS year, median radiance, lit share.
+  - Vegetation, headed "one Sentinel-2 image": dense-vegetation share, NDVI, clear-sky share, the imagery date and season, and a snow-risk note when flagged.
+  - Similarity, when present: the reference, the cosine score and the best fragment with its imagery.
+  - For a candidate, above these: the score, the terms as bars with their values, and the agent's reasoning. A missing value reads "no data". A described cell says it has no score terms.
+- **Tests:** `EvidenceCard.spec.ts` checks that the card shows every evidence path (each value carries `data-field`), the term bars, "no data" and the snow note, the list's two-way hover and selection, and the interpretation.
+  - It also scans the result components and the palette, without their comments, for banned wording and for any saturated red-to-green hue.
+  - `mapData.spec.ts` covers the map's GeoJSON. jsdom can't run Mapbox, so the map's hover and click were checked by hand.
+  - `@types/geojson` is added because mapbox-gl's types need it.
+
+*Manual check (2026-12-11):* `make dev` against the full store, with the owner's Mapbox token.
+- **Flagship example:** 10 candidates filled from dark to light blue with their numbers. Hovering row 1 outlined its cell. Hovering cell 3 on the map highlighted its row, and clicking it opened "Candidate 3: Lincoln" with three term bars and its evidence.
+- **Weld example:** the map fitted to Weld's 10 candidates. Clicking cell 5 on the map scrolled its card into view, with one term bar (near a lit area, the only weight used). Clicking a non-candidate cell opened its card with "Not a candidate in this answer" and a winter snow-risk note.
+- The console had no errors.
 
 ## Evals
 

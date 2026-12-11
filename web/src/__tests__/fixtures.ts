@@ -9,6 +9,7 @@ export function aCandidate(overrides: Partial<Candidate> = {}): Candidate {
     rank: 1,
     cell_id: cellId,
     score: 0.87,
+    terms: { flatness: 0.94, low_vegetation: 0.96, near_development: 0.68 },
     reasoning: 'Slope p90 of 1.9° with 94% of the cell at or under 5°; 3.2 km from the nearest lit area.',
     evidence: {
       cell_id: cellId,

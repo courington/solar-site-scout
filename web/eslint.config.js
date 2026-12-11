@@ -6,7 +6,7 @@ export default defineConfigWithVueTs(
   pluginVue.configs['flat/recommended'],
   vueTsConfigs.recommendedTypeChecked,
   {
-    // SPEC.md names the component files; Attribution.vue is one word.
-    rules: { 'vue/multi-word-component-names': ['error', { ignores: ['Attribution'] }] },
+    // SPEC.md names the component files; Attribution.vue and Interpretation.vue are one word.
+    rules: { 'vue/multi-word-component-names': ['error', { ignores: ['Attribution', 'Interpretation'] }] },
   },
 )

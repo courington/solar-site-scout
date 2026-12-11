@@ -61,7 +61,7 @@ describe('HomeView', () => {
 
     expect(wrapper.text()).toContain('Example answer (cached)')
     expect(wrapper.get('.summary').text()).toBe('One candidate.')
-    expect(wrapper.findAll('.candidates li')).toHaveLength(1)
+    expect(wrapper.findAll('.candidate-list li')).toHaveLength(1)
     expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe(anExample().question)
     expect(api.scout).not.toHaveBeenCalled()
   })
@@ -87,7 +87,7 @@ describe('HomeView', () => {
 
     expect(wrapper.find('.running').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Example answer (cached)')
-    expect(wrapper.get('.candidates li').text()).toContain('454U_863L')
+    expect(wrapper.get('.candidate-list li').text()).toContain('454U_863L')
   })
 
   it('asks on Enter and not on Shift+Enter', async () => {
@@ -136,6 +136,24 @@ describe('HomeView', () => {
     await wrapper.get('button.example').trigger('click')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Example answer (cached)')
+  })
+
+  it('reads the question first, then opens a candidate\'s card from the list', async () => {
+    install(fakeApi())
+    const wrapper = await mountHome()
+    await wrapper.get('button.example').trigger('click')
+
+    const [interpretation, summary, list] = ['.interpretation', '.summary', '.candidate-list'].map(
+      (sel) => wrapper.get(sel).element,
+    )
+    expect(interpretation!.compareDocumentPosition(summary!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(summary!.compareDocumentPosition(list!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(wrapper.find('.evidence-card').exists()).toBe(false)
+
+    await wrapper.get('.candidate-list li button').trigger('click')
+    expect(wrapper.get('.evidence-card h2').text()).toBe('Candidate 1: Example County')
+    await wrapper.get('.evidence-card button.close').trigger('click')
+    expect(wrapper.find('.evidence-card').exists()).toBe(false)
   })
 
   it('shows the caveat and every attribution before and after an answer', async () => {

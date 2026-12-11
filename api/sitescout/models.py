@@ -225,6 +225,7 @@ class Candidate(BaseModel):
     rank: int  # 1 = best; by rank score, then cell_id
     cell_id: CellId
     score: float | None  # the rank_cells score; None for a cell only describe_cells returned
+    terms: dict[RankTerm, float] = {}  # the score's 0-1 terms from rank_cells; empty when there's no score
     reasoning: str = Field(max_length=400)
     evidence: CellEvidence
 

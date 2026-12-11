@@ -601,12 +601,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** The interpretation block comes above the results. Candidates are filled on the map in one sequential hue with rank numbers, and the list links both ways with the map on hover. The evidence card shows every field, term bars and "no data" for null vegetation. There is no red/amber/green and no "suitable".
 
 **Acceptance criteria:**
-- [ ] The evidence card renders every `CellEvidence` field and the score terms
-- [ ] Hover on a list row highlights its cell and the reverse
-- [ ] No banned wording or traffic-light colors in these components
+- [x] The evidence card renders every `CellEvidence` field and the score terms
+- [x] Hover on a list row highlights its cell and the reverse
+- [x] No banned wording or traffic-light colors in these components
 
 **Verification:**
-- [ ] Tests pass: `make test-unit` (`EvidenceCard.spec.ts`)
+- [x] Tests pass: `make test-unit` (`EvidenceCard.spec.ts`)
 
 **Dependencies:** Task 23
 
