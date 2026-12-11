@@ -233,6 +233,8 @@ async def test_build_answer_attaches_stored_evidence_and_rank_scores(store: Stor
     assert [(c.rank, c.cell_id, c.score) for c in built.candidates] == [
         (r["rank"], r["evidence"]["cell_id"], r["score"]) for r in ranked["cells"]
     ]
+    assert [c.terms for c in built.candidates] == [r["terms"] for r in ranked["cells"]]
+    assert all(c.terms for c in built.candidates)
     assert [c.evidence.model_dump(mode="json") for c in built.candidates] == [r["evidence"] for r in ranked["cells"]]
     assert built.candidates[0].reasoning.startswith("Slope p90 of 2.2°")
 
@@ -252,7 +254,7 @@ async def test_a_described_cell_has_no_score_and_follows_the_ranked_ones(store: 
     data = good_answer(ranked)
     data["candidates"].insert(0, {"cell_id": "450U_902L", "reasoning": "Described on request."})
     last = build_answer(deps, answer(data)).candidates[-1]
-    assert (last.rank, last.cell_id, last.score) == (4, "450U_902L", None)
+    assert (last.rank, last.cell_id, last.score, last.terms) == (4, "450U_902L", None, {})
 
 
 async def test_a_cell_picked_twice_counts_once(store: Store) -> None:

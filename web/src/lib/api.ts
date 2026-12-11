@@ -57,6 +57,7 @@ export interface Candidate {
   rank: number // 1 = best
   cell_id: string
   score: number | null // null for a cell only describe_cells returned
+  terms: Partial<Record<RankTerm, number>> // the score's 0-1 terms; empty when there's no score
   reasoning: string
   evidence: CellEvidence
 }

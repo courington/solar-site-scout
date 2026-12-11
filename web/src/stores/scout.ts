@@ -11,7 +11,9 @@ import {
   api as defaultApi,
   type Api,
   type Candidate,
+  type CellEvidence,
   type CellFeatureCollection,
+  type CellResponse,
   type Example,
   type ScoutResponse,
 } from '../lib/api'
@@ -39,11 +41,14 @@ export const useScoutStore = defineStore('scout', () => {
   const cellGridError = shallowRef<ApiError | null>(null)
   const accessKey = ref('') // kept in memory; Task 25 keeps it for the tab session
   const selectedCellId = ref<string | null>(null)
+  const inspected = shallowRef<CellResponse | null>(null) // a cell opened from the map that isn't a candidate
+  const inspectedError = shallowRef<ApiError | null>(null)
   const hoveredCellId = ref<string | null>(null)
 
   // Each answer shown gets a new number, so a live answer that arrives after an example was
   // picked doesn't replace it.
   let generation = 0
+  let selection = 0 // the same for cell lookups: only the latest click's cell is shown
 
   const trimmed = computed(() => question.value.trim())
   const questionTooShort = computed(() => trimmed.value.length < QUESTION_MIN_CHARS)
@@ -55,14 +60,21 @@ export const useScoutStore = defineStore('scout', () => {
   const selectedCandidate = computed(
     () => candidates.value.find((c) => c.cell_id === selectedCellId.value) ?? null,
   )
+  /** The evidence the card shows: the selected candidate's, or the looked-up cell's. */
+  const selectedEvidence = computed<CellEvidence | null>(
+    () => selectedCandidate.value?.evidence ?? inspected.value ?? null,
+  )
 
   function reset(): void {
     generation += 1
     response.value = null
     error.value = null
     startedAt.value = null
+    selection += 1
     selectedCellId.value = null
     hoveredCellId.value = null
+    inspected.value = null
+    inspectedError.value = null
   }
 
   async function loadExamples(): Promise<void> {
@@ -118,8 +130,19 @@ export const useScoutStore = defineStore('scout', () => {
     accessKey.value = key.trim()
   }
 
-  function selectCell(cellId: string | null): void {
+  /** Open a cell's evidence card. A candidate's evidence is in the answer; any other cell is looked up. */
+  async function selectCell(cellId: string | null): Promise<void> {
+    const mine = ++selection
     selectedCellId.value = cellId
+    inspected.value = null
+    inspectedError.value = null
+    if (cellId === null || candidates.value.some((c) => c.cell_id === cellId)) return
+    try {
+      const cell = await client.cell(cellId)
+      if (mine === selection) inspected.value = cell
+    } catch (e) {
+      if (mine === selection) inspectedError.value = asApiError(e)
+    }
   }
 
   function hoverCell(cellId: string | null): void {
@@ -139,6 +162,8 @@ export const useScoutStore = defineStore('scout', () => {
     accessKey,
     selectedCellId,
     hoveredCellId,
+    inspected,
+    inspectedError,
     questionTooShort,
     questionTooLong,
     canAsk,
@@ -146,6 +171,7 @@ export const useScoutStore = defineStore('scout', () => {
     isCached,
     hasAccessKey,
     selectedCandidate,
+    selectedEvidence,
     loadExamples,
     loadCellGrid,
     showExample,

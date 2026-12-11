@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Usage } from '../lib/api'
-import { NO_DATA, cost, deg, elapsed, km, m, modelName, percent, score, seconds, usageLine } from '../lib/format'
+import {
+  NO_DATA,
+  cost,
+  deg,
+  elapsed,
+  imagery,
+  index,
+  km,
+  latLon,
+  m,
+  modelName,
+  percent,
+  radiance,
+  score,
+  seconds,
+  termLabel,
+  usageLine,
+} from '../lib/format'
 
 describe('km', () => {
   it('keeps one decimal under 10 km and whole kilometres above', () => {
@@ -141,5 +158,33 @@ describe('usageLine', () => {
     }
     expect(usageLine(usage)).toBe('$0.006 · 6.4 s · Haiku 5.5')
     expect(usageLine({ ...usage, cost_usd: null })).toBe('cost unknown · 6.4 s · Haiku 5.5')
+  })
+})
+
+describe('evidence values', () => {
+  it('formats radiance with its unit', () => {
+    expect(radiance(0.6)).toBe('0.6 nW/cm²/sr')
+    expect(radiance(12.345)).toBe('12.35 nW/cm²/sr')
+    expect(radiance(null)).toBe(NO_DATA)
+  })
+
+  it('keeps two decimals for NDVI and similarity, with a true minus sign', () => {
+    expect(index(0.21)).toBe('0.21')
+    expect(index(-0.02)).toBe('−0.02')
+    expect(index(0.5)).toBe('0.50')
+    expect(index(null)).toBe(NO_DATA)
+  })
+
+  it('gives a center with hemispheres', () => {
+    expect(latLon(38.9, -103.4)).toBe('38.90° N, 103.40° W')
+  })
+
+  it('joins an imagery date and season', () => {
+    expect(imagery('2023-06-14', 'summer')).toBe('2023-06-14, summer')
+  })
+
+  it('names each rank term, without calling nighttime light anything else', () => {
+    expect(termLabel('near_development')).toBe('Near a lit area')
+    expect(termLabel('low_vegetation')).toBe('Low vegetation')
   })
 })

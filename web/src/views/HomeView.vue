@@ -1,20 +1,34 @@
 <script setup lang="ts">
 // The one page: the question and results in a left panel, the map filling the rest (SPEC.md, Frontend Behavior).
-// Task 24 replaces the plain results list with the interpretation, the candidate list and the evidence card.
+// An answer reads top to bottom: how the question was read, the summary, the candidates, then the open card.
 
-import { onMounted } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 
 import Attribution from '../components/Attribution.vue'
+import CandidateList from '../components/CandidateList.vue'
+import EvidenceCard from '../components/EvidenceCard.vue'
+import Interpretation from '../components/Interpretation.vue'
 import QuestionBox from '../components/QuestionBox.vue'
 import ScoutMap from '../components/ScoutMap.vue'
-import { score } from '../lib/format'
 import { useScoutStore } from '../stores/scout'
 
 const store = useScoutStore()
 
+const cardSlot = ref<HTMLElement | null>(null)
+
 onMounted(() => {
   void store.loadExamples()
 })
+
+// A cell picked on the map may be far down the list: bring its card into view.
+watch(
+  () => store.selectedEvidence,
+  async (evidence) => {
+    if (!evidence) return
+    await nextTick()
+    cardSlot.value?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  },
+)
 </script>
 
 <template>
@@ -48,28 +62,59 @@ onMounted(() => {
         >
           Example answer (cached)
         </p>
+        <Interpretation :interpretation="store.response.answer.interpretation" />
         <p class="summary">
           {{ store.response.answer.summary }}
         </p>
-        <ol
+        <CandidateList
           v-if="store.candidates.length > 0"
-          class="candidates"
-          aria-label="Candidate cells"
-        >
-          <li
-            v-for="candidate in store.candidates"
-            :key="candidate.cell_id"
-          >
-            <span class="rank">{{ candidate.rank }}</span>
-            <span>{{ candidate.evidence.county ?? 'County unknown' }}</span>
-            <span class="cell-id">{{ candidate.cell_id }}</span>
-            <span class="score">{{ score(candidate.score) }}</span>
-          </li>
-        </ol>
+          :candidates="store.candidates"
+        />
         <p v-else>
           No candidate cells met every constraint.
         </p>
+        <div ref="cardSlot">
+          <EvidenceCard
+            v-if="store.selectedEvidence"
+            :evidence="store.selectedEvidence"
+            :candidate="store.selectedCandidate"
+            @close="store.selectCell(null)"
+          />
+          <p
+            v-else-if="store.inspectedError"
+            class="error"
+            role="alert"
+          >
+            That cell's evidence didn't load: {{ store.inspectedError.message }}
+          </p>
+        </div>
+        <ul
+          v-if="store.response.answer.caveats.length > 0"
+          class="caveats"
+          aria-label="Caveats for this answer"
+        >
+          <li
+            v-for="caveat in store.response.answer.caveats"
+            :key="caveat"
+          >
+            {{ caveat }}
+          </li>
+        </ul>
       </section>
+
+      <EvidenceCard
+        v-if="!store.response && store.selectedEvidence"
+        :evidence="store.selectedEvidence"
+        :candidate="null"
+        @close="store.selectCell(null)"
+      />
+      <p
+        v-else-if="!store.response && store.inspectedError"
+        class="error"
+        role="alert"
+      >
+        That cell's evidence didn't load: {{ store.inspectedError.message }}
+      </p>
 
       <Attribution />
     </aside>
@@ -133,35 +178,11 @@ h1 {
   margin: 0;
 }
 
-.candidates {
-  display: grid;
-  gap: 0.25rem;
+.caveats {
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.candidates li {
-  display: grid;
-  grid-template-columns: 1.5rem 1fr auto auto;
-  gap: 0.5rem;
-  padding: 0.3rem 0;
-  border-bottom: 1px solid #e4e7eb;
-  font-size: 0.9rem;
-}
-
-.rank {
-  font-weight: 600;
-}
-
-.cell-id {
-  color: #7b8794;
-  font-family: ui-monospace, monospace;
+  padding-left: 1rem;
+  color: #3e4c59;
   font-size: 0.8rem;
-}
-
-.score {
-  font-variant-numeric: tabular-nums;
 }
 
 .map {

@@ -194,18 +194,19 @@ describe('asking a question', () => {
 })
 
 describe('examples', () => {
-  it('shows a stored answer at once, without a request', () => {
+  it('shows a stored answer at once, without a request', async () => {
     const store = useScoutStore()
-    store.selectCell('999U_999L')
 
     store.showExample(anExample())
+    await store.selectCell('454U_863L')
+    expect(store.selectedCandidate?.rank).toBe(1)
+    expect(store.selectedEvidence?.cell_id).toBe('454U_863L')
 
+    store.showExample(anExample())
     expect(fetchMock).not.toHaveBeenCalled()
     expect(store.status).toBe('done')
     expect(store.isCached).toBe(true)
     expect(store.selectedCellId).toBeNull()
-    store.selectCell('454U_863L')
-    expect(store.selectedCandidate?.rank).toBe(1)
   })
 
   it('records a failure to load them', async () => {
@@ -217,6 +218,40 @@ describe('examples', () => {
     expect(store.examples).toEqual([])
     expect(store.examplesError?.status).toBe(502)
     expect(store.examplesError?.message).toBe('The server answered 502.')
+  })
+})
+
+describe('selecting a cell', () => {
+  it('looks up a cell that is not a candidate, and keeps only the latest click', async () => {
+    const other = { ...aResponse().answer.candidates[0]!.evidence, cell_id: '450U_899L' }
+    let resolveFirst!: (r: Response) => void
+    fetchMock
+      .mockReturnValueOnce(new Promise((r) => (resolveFirst = r)))
+      .mockResolvedValueOnce(json({ ...other, footprint: { type: 'Polygon', coordinates: [] } }))
+    const store = useScoutStore()
+    store.showExample(anExample())
+
+    const first = store.selectCell('999U_999L')
+    await store.selectCell('450U_899L')
+    resolveFirst(json({ ...other, cell_id: '999U_999L', footprint: { type: 'Polygon', coordinates: [] } }))
+    await first
+
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      'http://api.test/cells/999U_999L',
+      'http://api.test/cells/450U_899L',
+    ])
+    expect(store.selectedCandidate).toBeNull()
+    expect(store.selectedEvidence?.cell_id).toBe('450U_899L')
+  })
+
+  it('records a failed lookup', async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: 'Cell 000U_000L is not in the store.' }, 404))
+    const store = useScoutStore()
+
+    await store.selectCell('000U_000L')
+
+    expect(store.selectedEvidence).toBeNull()
+    expect(store.inspectedError?.message).toBe('Cell 000U_000L is not in the store.')
   })
 })
 

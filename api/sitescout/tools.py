@@ -24,6 +24,7 @@ from sitescout.models import (
     RankedCell,
     RankRequest,
     RankResult,
+    RankTerm,
     SimilarCell,
     SimilarityEvidence,
     SimilarityQuery,
@@ -53,6 +54,7 @@ class ScoutDeps:
     # What rank_cells and describe_cells returned this run: the only cells an answer may name
     returned: dict[str, CellEvidence] = field(default_factory=dict)
     ranked_scores: dict[str, float] = field(default_factory=dict)
+    ranked_terms: dict[str, dict[RankTerm, float]] = field(default_factory=dict)  # each score's terms
 
 
 # Two retries per tool: enough for the model to fix a name or an id, not enough to loop.
@@ -325,6 +327,7 @@ async def rank_cells(ctx: RunContext[ScoutDeps], r: RankRequest) -> RankResult:
     for c in cells:
         ctx.deps.returned[c.evidence.cell_id] = c.evidence
         ctx.deps.ranked_scores[c.evidence.cell_id] = c.score
+        ctx.deps.ranked_terms[c.evidence.cell_id] = c.terms
     return RankResult(cell_set_id=s.cell_set_id, ranked_from=len(ids), cells=cells)
 
 

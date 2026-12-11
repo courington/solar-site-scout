@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +18,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from sitescout.agent import model_id
 from sitescout.api import PROVIDER_ATTEMPTS, ScoutResponse, create_app, data_sources
+from sitescout.models import RankTerm
 from sitescout.store import Store
 from tests.fixtures.build_fixture_store import STORE_DIR
 from tests.test_validator import scripted
@@ -121,6 +122,8 @@ def same_shape(spec: Any, actual: Any, path: str = "") -> list[str]:
     if isinstance(spec, dict):
         if not isinstance(actual, dict):
             return [f"{path}: expected an object"]
+        if path.rsplit(".", 1)[-1] in MAPS:
+            return []
         diffs = [f"{path}.{k}: missing" for k in spec if k not in actual]
         diffs += [f"{path}.{k}: not in the spec" for k in actual if k not in spec and k not in OPTIONAL]
         return diffs + [d for k in spec if k in actual for d in same_shape(spec[k], actual[k], f"{path}.{k}")]
@@ -130,6 +133,8 @@ def same_shape(spec: Any, actual: Any, path: str = "") -> list[str]:
 
 
 OPTIONAL = {"error"}  # a step's retry message: present on every step, null unless the call failed
+RANK_TERMS = set(get_args(RankTerm))
+MAPS = {"terms"}  # objects whose keys vary by run: a candidate's terms are the ones its rank weights used
 
 
 def test_a_scripted_run_matches_the_spec_example_shape() -> None:
@@ -141,6 +146,7 @@ def test_a_scripted_run_matches_the_spec_example_shape() -> None:
     assert body["cached"] is False and re.fullmatch(r"[0-9a-f]{32}", body["trace_id"])
     assert [s["tool"] for s in body["steps"]] == ["resolve_area", "rank_cells"]
     assert [c["rank"] for c in body["answer"]["candidates"]] == [1, 2, 3]
+    assert all(c["terms"] and set(c["terms"]) <= RANK_TERMS for c in body["answer"]["candidates"])
     assert body["data"] == data_sources(json.loads((STORE_DIR / "manifest.json").read_text())).model_dump()
 
 

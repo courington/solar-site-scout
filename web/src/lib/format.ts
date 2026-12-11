@@ -1,7 +1,7 @@
 // Units, rounding and wording for everything the page shows. Pure: no Vue, no I/O.
 // Metric throughout, because the data is metric (SPEC.md, Frontend Behavior); an imperial toggle is deferred.
 
-import type { Usage } from './api'
+import type { RankTerm, Season, Usage } from './api'
 
 export const NO_DATA = 'no data'
 
@@ -99,4 +99,41 @@ export function modelName(id: string): string {
 /** The usage line under an answer: "$0.006 · 6.4 s · Haiku 5.5". */
 export function usageLine(usage: Usage): string {
   return [cost(usage.cost_usd), seconds(usage.latency_ms), modelName(usage.model)].join(' · ')
+}
+
+/** Nighttime radiance, two decimals ("0.62 nW/cm²/sr"). */
+export function radiance(value: number | null | undefined): string {
+  if (missing(value)) return NO_DATA
+  return `${number(value, 2)} nW/cm²/sr`
+}
+
+/** NDVI or a cosine similarity, two decimals with a true minus sign ("0.21", "−0.02"). */
+export function index(value: number | null | undefined): string {
+  if (missing(value)) return NO_DATA
+  return number(value, 2, 2).replace('-', '−')
+}
+
+/** A cell's center ("38.90° N, 103.40° W"). */
+export function latLon(lat: number, lon: number): string {
+  const ns = lat >= 0 ? 'N' : 'S'
+  const ew = lon >= 0 ? 'E' : 'W'
+  return `${number(Math.abs(lat), 2, 2)}° ${ns}, ${number(Math.abs(lon), 2, 2)}° ${ew}`
+}
+
+/** An imagery date with its season ("2023-06-14, summer"). */
+export function imagery(date: string, season: Season): string {
+  return `${date}, ${season}`
+}
+
+const TERM_LABELS: Record<RankTerm, string> = {
+  flatness: 'Flatness',
+  low_vegetation: 'Low vegetation',
+  near_development: 'Near a lit area',
+  south_facing: 'South-facing',
+  similarity: 'Similarity',
+}
+
+/** A rank term's name as the evidence card shows it. */
+export function termLabel(term: RankTerm): string {
+  return TERM_LABELS[term]
 }

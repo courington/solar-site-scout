@@ -198,7 +198,7 @@ def free_text(answer: AgentAnswer) -> list[str]:
 
 
 def candidates(deps: ScoutDeps, picks: list[CandidatePick]) -> list[Candidate]:
-    """The picks this run's tools returned, as candidates with stored evidence and rank scores, best first.
+    """The picks this run's tools returned, as candidates with stored evidence, rank scores and terms, best first.
 
     Cells rank_cells scored come first, by score and then cell_id; cells only describe_cells returned follow in
     the model's order. A cell picked twice counts once; a cell the tools never returned is left out.
@@ -215,6 +215,7 @@ def candidates(deps: ScoutDeps, picks: list[CandidatePick]) -> list[Candidate]:
             rank=i,
             cell_id=c,
             score=deps.ranked_scores.get(c),
+            terms=deps.ranked_terms.get(c, {}),
             reasoning=reasons[c],
             evidence=stored_evidence(deps, rows[c], deps.returned[c]),
         )
