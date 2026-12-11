@@ -760,7 +760,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - **Volume `sitescout-data`,** mounted read-only at `/data`. `make upload-data` copies `store.STORE_FILES` (manifest, cells, embeddings, regions, reference sites: about 98 MB) and `examples.json`. Extraction's `work/` and `lit_blocks.parquet` stay local.
 - **Secret `sitescout`,** separate from the owner's other Modal apps. `make modal-secret` builds it from `.env` and holds exactly `ANTHROPIC_API_KEY`, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` and, when set, `DAILY_SPEND_CAP_USD`. The values pass through a private temporary JSON file and are never printed. The Supabase pooler URL, publishable key and JWKS URL stay out: the backend uses only the REST API.
 - **Scale:** at most 2 containers of 20 concurrent requests each, scaled to zero after 5 idle minutes, with a 90 s request timeout. The spend cap bounds model cost; this bounds compute.
-- **The caller's address:** per the Modal client's runtime source, Modal's edge sets the ASGI client to the caller's address and strips any `X-Forwarded-For` the caller sends, so `forwarded_hops` stays 0. *To confirm live in Checkpoint 6:* a logged run's `ip_hash` should match the HMAC of the asking machine's public address, even with a forged `X-Forwarded-For`.
+- **The caller's address:** Modal's edge sets the ASGI client to the caller's address, and a forged `X-Forwarded-For` doesn't change it, so `forwarded_hops` stays 0. Confirmed live in Checkpoint 6 (below).
 - **Cached examples** (`make examples`, 2026-12-11, Haiku 5.5 with thinking off, $0.0074 for the four):
 
   | Question (eval case) | Candidates | Cost | Time |
@@ -775,6 +775,19 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **Warm:** 0.30–0.42 s for `/health`, 0.5 s for `/examples` (28 KB), and 1.1 s for `/cells.geojson` (814 KB). The server spans take 2–90 ms; the rest is the network.
   - Logfire shows the deployed app's spans, and `GET /examples` makes no model call.
 - **CORS** isn't set yet: the browser origin is the Railway URL, which the Railway task creates. That task adds it.
+
+*Checkpoint 6 (2026-12-11), live against the deployed backend from one machine, $0.0091 in all:*
+
+- **Flagship question:** 200 with 10 candidates, $0.0025 and 15.9 s on the server. The round trip was 25.2 s, because the container had scaled to zero and this included a cold start.
+- **Caller address:**
+  - The logged run's `ip_hash` matched the HMAC of the machine's public address.
+  - A second run, sent with a forged `X-Forwarded-For: 192.0.2.77`, still matched the machine's address and not the forged one.
+- **Per-IP limit:** questions 1 to 5 got 200. The 6th got 429 `rate_limited` with `Retry-After: 3553`, when the first of the five turns an hour old.
+- **Access key:** a key minted for the test (label "checkpoint-6 test", expiring after a day) got 200 from the rate-limited address, and its run was logged against the key. A malformed key got 401.
+- **Daily cap:**
+  - With one synthetic $3.00 row in the visitors' pool, a question got 503 `daily_cap_reached`, with `Retry-After` set to UTC midnight. `/examples` still answered 200.
+  - The synthetic row was then deleted.
+- **What's left in `scout_runs`:** the six real runs, all `ok`, one of them keyed, totalling $0.0091.
 
 ## Tech Stack
 

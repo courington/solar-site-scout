@@ -530,7 +530,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Verification:**
 - [x] Command: `make deploy`, then `curl` `/health` and `/examples` (2026-12-11)
-- [ ] Manual check: Checkpoint 6's live limit tests
+- [x] Manual check: Checkpoint 6's live limit tests
 
 **Dependencies:** Task 20
 
@@ -543,8 +543,8 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Medium
 
 ## Checkpoint 6: Backend live
-- [ ] The flagship question answered by the deployed backend
-- [ ] Per-IP limit, daily cap and access key each tested live once (part of Success criterion 7)
+- [x] The flagship question answered by the deployed backend (2026-12-11; SPEC.md, Deployment and Spend Control)
+- [x] Per-IP limit, daily cap and access key each tested live once (part of Success criterion 7)
 
 ---
 
