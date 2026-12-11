@@ -9,7 +9,7 @@ import asyncio
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -168,6 +168,8 @@ class ScoutRun:
     steps: list[Step]
     usage: Usage
     trace_id: str
+    validator_retries: int = 0
+    validator_trimmed: list[str] = field(default_factory=list)
 
 
 def model_id(model: Model | str) -> str:
@@ -258,4 +260,11 @@ async def run_scout(
         u = usage()
         finish(u, None)
         trace_id = format(span.get_span_context().trace_id, "032x")
-    return ScoutRun(answer=run.result.output, steps=deps.steps, usage=u, trace_id=trace_id)
+    return ScoutRun(
+        answer=run.result.output,
+        steps=deps.steps,
+        usage=u,
+        trace_id=trace_id,
+        validator_retries=deps.validator_retries,
+        validator_trimmed=deps.validator_trimmed,
+    )

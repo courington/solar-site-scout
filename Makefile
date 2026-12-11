@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend lint format probe extract
+.PHONY: help install test test-backend lint format probe extract evals
 
 UV := cd api && uv
 
@@ -16,12 +16,12 @@ test-backend: ## Backend tests (pytest)
 	$(UV) run pytest
 
 lint: ## Lint and check formatting
-	$(UV) run ruff check .
-	$(UV) run ruff format --check .
+	$(UV) run ruff check . ../evals
+	$(UV) run ruff format --check . ../evals
 
 format: ## Apply formatting and safe lint fixes
-	$(UV) run ruff format .
-	$(UV) run ruff check --fix .
+	$(UV) run ruff format . ../evals
+	$(UV) run ruff check --fix . ../evals
 
 probe: ## Task 1 probe of the Major TOM datasets (network; reads ~1.4 GB)
 	$(UV) run python -m scripts.probe_major_tom
@@ -38,3 +38,7 @@ extract: ## Build data/ from the pinned datasets (network; hours on a first run,
 	$(UV) run python -m extract.reference_sites
 	$(UV) run python -m extract.build
 	shasum -a 256 data/*.parquet
+
+evals: ## Live eval suite against MODEL=<pydantic-ai model id> (spends money: ask the owner first)
+	@test -n "$(MODEL)" || (echo "Give a model: make evals MODEL=<pydantic-ai model id>"; exit 2)
+	cd api && PYTHONPATH=.. uv run python -m evals.run --model "$(MODEL)"

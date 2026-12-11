@@ -532,6 +532,20 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 
 **Expected values come from the store, not from hand-typed answers.** Each case's checks are written as constraints ("every candidate in county X with slope p90 ≤ 5"), and the scorer also runs the same filter directly in DuckDB and reports **recall@10**: the share of the 10 best cells by the same rank weights that the agent returned. Recall is reported, not gated, in V1.
 
+*How the suite is built (Task 17):*
+
+- **Cases:** `evals/cases.yaml`. Each case has an `id`, a `category`, a `question` and an `expect` block. Its keys are checked against a strict schema (`evals/evaluators.py`), so a misspelled key fails to load. They are:
+  - `area`: a region, a county or "Colorado";
+  - `max` and `min`: limits on `slope_p90_deg`, `flat_fraction`, `south_fraction`, `dense_veg_fraction` and `dev_distance_km`;
+  - candidate counts, `sorted_by_score`, and `constraint_mentions` (a number written as-is or as a percentage);
+  - text the `not_evaluated` list and the summary must include, and patterns no reasoning or summary may match;
+  - `no_forest_wording`, `names_empty_step` (the summary names the step whose result first had 0 cells), `similarity_reference`, and `rank_weights` for recall.
+- **Checks against the store:** limits and areas are checked against the store's values, not the answer's. Evidence is compared to a fresh store read, leaving out similarity, which depends on the run. "Suitable" counts as banned wording in any sentence without "candidate".
+- **Recall@10:** `Store.cells_within` applies the case's area and limits in DuckDB, `ranking.score_cells` orders the result by the case's `rank_weights` (flatness by default), and recall is the share of those top 10 the answer returned. It isn't reported for similarity cases or when the store's filter is empty.
+- **The runner:** `make evals MODEL=<id>` runs the cases one at a time. It stops starting new cases once the run's spend reaches $1 (`--spend-cap`). A budget stop or a provider error fails that case, not the suite. The run is wrapped in a Logfire span tagged `eval`.
+- **Results file:** `evals/results/<model>-<date>.json` holds the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
+- **Feasibility:** every case is checked against the real store, when one is present, to have enough cells to meet its minimum, and the empty case has none.
+
 **Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
 
 **CI:**

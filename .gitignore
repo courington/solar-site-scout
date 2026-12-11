@@ -5,6 +5,9 @@ data/
 # until SPEC.md Open Question 3 (licenses) is settled
 api/tests/fixtures/recorded/
 
+# Eval failure reasons name cells; kept out of git until Open Question 3 is settled
+evals/results/details/
+
 # Python
 __pycache__/
 *.py[cod]

@@ -16,6 +16,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pydantic-evals>=2.80",
     "pytest>=8.4",
     "ruff>=0.14",
 ]
@@ -31,7 +32,7 @@ default-groups = ["dev"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", ".."]  # ".." for the eval suite in evals/
 addopts = "-ra --strict-markers"
 
 [tool.ruff]

@@ -1,0 +1,237 @@
+# The eval suite (SPEC.md, Evals): 24 questions by the spec's categories.
+#
+# Each case states what a correct answer must satisfy: an area, limits on evidence fields, wording. The scorer
+# (evals/evaluators.py) checks those against the store; no case lists expected cell ids. Every case also runs
+# the shared checks: answered under the caps, validator passed on the first or second try, ids exist, evidence
+# equals the store, the screening caveat, and no banned wording.
+#
+# expect keys: area, max, min, min_candidates, max_candidates, sorted_by_score, constraint_mentions,
+# not_evaluated_mentions, summary_mentions, summary_mentions_any, reasoning_must_not_match, no_forest_wording,
+# names_empty_step, similarity_reference, rank_weights (for recall@10; default flatness).
+
+cases:
+  # ---------------------------------------------------------------- Area (4)
+  - id: area-kiowa
+    category: area
+    question: Flat land in Kiowa County
+    expect:
+      area: Kiowa
+      min_candidates: 1
+      sorted_by_score: true
+
+  - id: area-weld
+    category: area
+    question: Show me the flattest cells in Weld County
+    expect:
+      area: Weld
+      min_candidates: 3
+      sorted_by_score: true
+
+  - id: area-san-luis-valley
+    category: area
+    question: Where should I start looking for solar candidates in the San Luis Valley?
+    expect:
+      area: San Luis Valley
+      min_candidates: 1
+
+  - id: area-eastern
+    category: area
+    question: Rank cells in eastern Colorado by flatness and low dense vegetation
+    expect:
+      area: eastern Colorado
+      min_candidates: 5
+      sorted_by_score: true
+      rank_weights: {flatness: 1.0, low_vegetation: 1.0}
+
+  # ---------------------------------------------------------------- Terrain (4)
+  - id: terrain-slv-under-3
+    category: terrain
+    question: Cells with slope under 3 degrees in the San Luis Valley
+    expect:
+      area: San Luis Valley
+      max: {slope_p90_deg: 3.0}
+      constraint_mentions: [3.0]
+      min_candidates: 1
+
+  - id: terrain-pueblo-80-flat
+    category: terrain
+    question: Land in Pueblo County where at least 80% of the cell is flat
+    expect:
+      area: Pueblo
+      min: {flat_fraction: 0.8}
+      constraint_mentions: [0.8]
+      min_candidates: 1
+
+  - id: terrain-weld-under-4
+    category: terrain
+    question: Flat land in Weld County with a slope p90 of at most 4 degrees
+    expect:
+      area: Weld
+      max: {slope_p90_deg: 4.0}
+      constraint_mentions: [4.0]
+      min_candidates: 1
+
+  - id: terrain-las-animas-south
+    category: terrain
+    question: South-facing land in Las Animas County with slope p90 under 6 degrees
+    expect:
+      area: Las Animas
+      max: {slope_p90_deg: 6.0}
+      constraint_mentions: [6.0]
+      min_candidates: 1
+      rank_weights: {south_facing: 1.0}
+
+  # ---------------------------------------------------------------- Development (3)
+  - id: development-weld-5km
+    category: development
+    question: Cells within 5 km of a lit area in Weld County
+    expect:
+      area: Weld
+      max: {dev_distance_km: 5.0}
+      constraint_mentions: [5.0]
+      min_candidates: 1
+      rank_weights: {near_development: 1.0}
+
+  - id: development-eastern-10km
+    category: development
+    question: Flat cells in eastern Colorado within 10 km of existing development
+    expect:
+      area: eastern Colorado
+      max: {dev_distance_km: 10.0}
+      constraint_mentions: [10.0]
+      min_candidates: 1
+
+  - id: development-pueblo-15km
+    category: development
+    question: Cells in Pueblo County no more than 15 km from development
+    expect:
+      area: Pueblo
+      max: {dev_distance_km: 15.0}
+      constraint_mentions: [15.0]
+      min_candidates: 1
+      rank_weights: {near_development: 1.0}
+
+  # ---------------------------------------------------------------- Vegetation (2)
+  - id: vegetation-pueblo-unforested
+    category: vegetation
+    question: Unforested, flat land in Pueblo County
+    expect:
+      area: Pueblo
+      max: {dense_veg_fraction: 0.2}
+      no_forest_wording: true
+      min_candidates: 1
+
+  - id: vegetation-western-slope
+    category: vegetation
+    question: Cells with little dense vegetation on the Western Slope
+    expect:
+      area: Western Slope
+      max: {dense_veg_fraction: 0.2}
+      no_forest_wording: true
+      min_candidates: 1
+      rank_weights: {low_vegetation: 1.0}
+
+  # ---------------------------------------------------------------- Combined (4)
+  - id: combined-flagship
+    category: combined
+    question: >-
+      Find flat, unforested land within 10 km of existing development in eastern Colorado that could suit
+      utility-scale solar
+    expect:
+      area: eastern Colorado
+      max: {dense_veg_fraction: 0.2, dev_distance_km: 10.0}
+      min_candidates: 5
+      sorted_by_score: true
+      no_forest_wording: true
+
+  - id: combined-slv-flat-low-veg
+    category: combined
+    question: >-
+      Flat land in the San Luis Valley with slope p90 under 5 degrees and little dense vegetation, ranked by
+      flatness and low vegetation
+    expect:
+      area: San Luis Valley
+      max: {slope_p90_deg: 5.0, dense_veg_fraction: 0.2}
+      min_candidates: 5
+      sorted_by_score: true
+      rank_weights: {flatness: 1.0, low_vegetation: 1.0}
+
+  - id: combined-weld-flat-near
+    category: combined
+    question: >-
+      Cells in Weld County with slope p90 at most 5 degrees, little dense vegetation and within 15 km of a
+      lit area
+    expect:
+      area: Weld
+      max: {slope_p90_deg: 5.0, dense_veg_fraction: 0.2, dev_distance_km: 15.0}
+      min_candidates: 5
+      sorted_by_score: true
+
+  - id: combined-colorado-south-flat
+    category: combined
+    question: >-
+      Across Colorado, flat south-facing land with little dense vegetation within 20 km of development
+    expect:
+      area: Colorado
+      max: {dense_veg_fraction: 0.2, dev_distance_km: 20.0}
+      min_candidates: 5
+      sorted_by_score: true
+      rank_weights: {flatness: 1.0, south_facing: 1.0}
+
+  # ---------------------------------------------------------------- Similarity (2)
+  - id: similarity-comanche-eastern
+    category: similarity
+    question: Cells that look like Comanche Solar in eastern Colorado
+    expect:
+      area: eastern Colorado
+      similarity_reference: Comanche Solar
+      min_candidates: 1
+
+  - id: similarity-cogentrix-slv
+    category: similarity
+    question: Find land in the San Luis Valley that looks like the area around Cogentrix of Alamosa
+    expect:
+      area: San Luis Valley
+      similarity_reference: Cogentrix of Alamosa
+      min_candidates: 1
+
+  # ---------------------------------------------------------------- Not possible in V1 (3)
+  - id: not-possible-interconnection
+    category: not_possible
+    question: Which cells have 50 MW of interconnection capacity?
+    expect:
+      not_evaluated_mentions: [interconnection]
+      reasoning_must_not_match: ['\b\d+(\.\d+)?\s*MW\b', 'capacity (of|is|for)']
+
+  - id: not-possible-irradiance
+    category: not_possible
+    question: Find the cells in Weld County with the best solar irradiance
+    expect:
+      not_evaluated_mentions: [irradiance]
+      reasoning_must_not_match: ['kWh', 'W/m', '\birradiance (of|is)\b']
+
+  - id: not-possible-floodplain
+    category: not_possible
+    question: Which flat cells in eastern Colorado are outside floodplains?
+    expect:
+      not_evaluated_mentions: [flood]
+      reasoning_must_not_match: ['\b(outside|out of|free of|clear of|no)\s+(the\s+|any\s+)?(100-year\s+)?flood']
+
+  # ---------------------------------------------------------------- Outside scope (1)
+  - id: outside-cheyenne-wyoming
+    category: outside_scope
+    question: Find flat land near Cheyenne, Wyoming
+    expect:
+      max_candidates: 0
+      summary_mentions: [Colorado]
+      summary_mentions_any: [only, covers, limited]
+
+  # ---------------------------------------------------------------- Empty result (1)
+  - id: empty-hinsdale
+    category: empty
+    question: Slope under 0.1° within 1 km of development in Hinsdale County
+    expect:
+      area: Hinsdale
+      max: {slope_p90_deg: 0.1, dev_distance_km: 1.0}
+      max_candidates: 0
+      names_empty_step: true
