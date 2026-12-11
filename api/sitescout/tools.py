@@ -45,6 +45,7 @@ class ScoutDeps:
     """Per-run dependencies: the shared store and this run's cell sets."""
 
     store: Store
+    question: str = ""  # the user's question, for the validator's out-of-state check
     sets: CellSets = field(default_factory=CellSets)
     steps: list[Step] = field(default_factory=list)  # filled by agent.StepRecorder as tools run
     validator_retries: int = 0  # answers the output validator sent back

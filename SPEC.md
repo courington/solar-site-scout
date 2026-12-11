@@ -419,9 +419,13 @@ The API wraps `SiteScoutAnswer` in a `ScoutResponse` that adds what the model do
 - every `cell_id` came out of `rank_cells` or `describe_cells` in this run;
 - each candidate meets the constraints listed in `interpretation`;
 - every number in `reasoning` appears in that candidate's evidence (within rounding);
-- `caveats` includes the screening-only caveat.
+- `caveats` includes the screening-only caveat;
+- no banned wording in the summary, the interpretation or any reasoning: "buildable", "permitted", "connectable", "guaranteed", "engineering-grade", or "suitable"/"suitability" in a sentence without "candidate". Negated uses count too ("not a measure of suitability");
+- when the question names a US state other than Colorado ("Cheyenne, Wyoming", "Cheyenne, WY"), the answer has no candidates, even for a Colorado place with the same name.
 
-A failure raises `ModelRetry` once with the reason. A second failure returns the answer with the failing candidates removed and a caveat naming why, and the trace marks it.
+A failure raises `ModelRetry` once with the reason. A second failure returns the answer with the failing candidates removed (all of them for another state), sentences with banned wording dropped, and a caveat naming why, and the trace marks it.
+
+*Added in Task 18 (owner, 2026-12-11):* the wording and out-of-state checks. Both failed again and again in the eval rounds while only the prompt asked for them (Evals, rounds 3–6). The run's deps carry the question for the state check. A state name followed by a place word (border, line, springs, city, river, creek, heights, valley, pass, peak, lake, mountain, gulch, county, basin, park) doesn't count, nor do Washington and Arkansas, because Colorado has Washington County, the Arkansas River, Idaho Springs, Ohio City, Missouri Heights and the Michigan and Florida rivers. Two-letter state codes count only after a comma.
 
 *How the checks read (Task 16, `api/sitescout/validator.py`):*
 
@@ -617,6 +621,16 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **Wyoming failed in both runs:** the model screened "Cheyenne County, Colorado instead". The prompt now says a place named with another state is outside Colorado even when a Colorado county or town has the same name. Not yet re-run.
   - **The 21 run's 50 MW failure was a scorer bug:** "It has no interconnection or grid capacity data, so no cells can be identified as having 50 MW…" is a disclaimer, but the rule allowed only three words between "no" and "data". It now allows five, with this sentence as a test. Re-scored with the fix, that run is 22 of 24; the results file keeps the score as recorded.
 - **Task 18, round 5 (2026-12-11):** the Wyoming case alone, three times with thinking off, after the same-named-place rule: 3 of 3 passed, all with zero candidates and no tool calls ($0.0016 in total). The full suite hasn't been re-run on this prompt.
+- **Task 18, round 6 (2026-12-11, thinking off, full suite on the final prompt; $0.04): 21 of 24.** Mean cost $0.0017, p50 8.2 s, p95 12.2 s.
+  - **Wyoming failed again** inside the full run (10 candidates from Cheyenne County, Colorado), although it passed 3 of 3 alone in round 5. The prompt rule isn't reliable.
+  - **"Suitability" again**, negated ("not evidence of solar use or suitability"): a failure in every round so far.
+  - **One trimmed answer:** the model picked 2 cells beyond the 10 km limit, even after the validator's retry.
+  - The first two keep recurring and the output validator doesn't check either; only the eval does. *So the validator now checks both (Agent and Tools, Output validator).* This run's results file is committed for the record; it came from the code before those checks, so the gate looks only at the newer run.
+- **Task 18, round 7 (2026-12-11, thinking off, with the validator's wording and out-of-state checks; $0.04): 24 of 24.** Mean cost $0.0018, p50 8.0 s, p95 14.1 s, median about 35,000 tokens, at most 62,443.
+  - **6 cases used the validator's one retry,** most for a number in reasoning that wasn't in the evidence (the older check). The out-of-state check sent Wyoming back once, and the second answer had no candidates.
+  - **The wording check never fired:** the model didn't use a banned word in this run, so the check is tested offline but not yet seen working live.
+  - Mean recall@10 fell to 0.38, from 0.46–0.51 in rounds 4–6 (reported, not gated). Not yet investigated.
+  - **One run, not a new norm:** run-to-run variance has been about ±2 cases.
 
 **Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
 

@@ -1,15 +1,17 @@
 """The output validator (SPEC.md, Agent and Tools): re-check an answer against this run and the store.
 
-The model writes an AgentAnswer: cell ids and reasoning, no numbers. Four checks, each a Failure with a reason
+The model writes an AgentAnswer: cell ids and reasoning, no numbers. Six checks, each a Failure with a reason
 the model can act on:
-  unknown_id   a candidate's cell_id didn't come from rank_cells or describe_cells in this run
-  constraint   a candidate breaks a constraint stated in interpretation.constraints
-  reasoning    a number or date in a candidate's reasoning isn't in its evidence
-  caveat       caveats lack the screening-only caveat
+  unknown_id     a candidate's cell_id didn't come from rank_cells or describe_cells in this run
+  constraint     a candidate breaks a constraint stated in interpretation.constraints
+  reasoning      a number or date in a candidate's reasoning isn't in its evidence
+  caveat         caveats lack the screening-only caveat
+  wording        a sentence uses banned wording ("buildable", "suitable" without "candidate", ...)
+  out_of_state   the question names another US state, and the answer still has candidates
 
 validate_output() is registered on the agent. The first failing answer raises ModelRetry with every reason; a
-second failing answer is returned with the failing candidates removed, the caveat added, and a caveat saying
-what was removed and why. build_answer() then turns the picks into the run's SiteScoutAnswer, attaching each
+second failing answer is returned with the failing candidates removed (all of them for out_of_state), sentences
+with banned wording dropped, the caveat added, and a caveat saying what was removed and why. build_answer() then turns the picks into the run's SiteScoutAnswer, attaching each
 candidate's evidence (re-read from the store) and rank score, so the model never copies a number.
 """
 
@@ -31,7 +33,7 @@ TOLERANCE = 1e-9
 
 @dataclass(frozen=True)
 class Failure:
-    kind: str  # unknown_id, constraint, reasoning or caveat
+    kind: str  # unknown_id, constraint, reasoning, caveat, wording or out_of_state
     cell_id: str | None  # None for a failure of the whole answer
     message: str
 
@@ -132,6 +134,66 @@ def reasoning_failures(c: Candidate, ev: dict[str, Any], constraint_values: list
     return bad
 
 
+# ---------------------------------------------------------------- wording and scope
+
+# SPEC.md, Boundaries: never call a cell buildable, permitted, connectable, engineering-grade or guaranteed, nor
+# "suitable" without "candidate". The eval checks the same words (evals/evaluators.py), independently.
+BANNED = re.compile(r"\b(buildable|permitted|connectable|guaranteed|engineering-grade)\b", re.IGNORECASE)
+SUITABLE = re.compile(r"\bsuitab", re.IGNORECASE)
+
+# US states other than Colorado. Washington and Arkansas are left out: Washington County and the Arkansas River
+# and Valley are in Colorado. A name followed by a place word doesn't count either, since Colorado has Idaho
+# Springs, Ohio City, Missouri Heights, Texas Creek and the Michigan and Florida rivers. Two-letter codes count
+# only after a comma ("Cheyenne, WY").
+OTHER_STATES = [
+    *(
+        "Alabama Alaska Arizona California Connecticut Delaware Florida Georgia Hawaii Idaho Illinois Indiana Iowa "
+        "Kansas Kentucky Louisiana Maine Maryland Massachusetts Michigan Minnesota Mississippi Missouri Montana "
+        "Nebraska Nevada Ohio Oklahoma Oregon Pennsylvania Tennessee Texas Utah Vermont Virginia Wisconsin Wyoming"
+    ).split(),
+    *("New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota"),
+    *("Rhode Island", "South Carolina", "South Dakota", "West Virginia"),
+]
+STATE_CODES = (
+    "AL AK AZ AR CA CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA "
+    "RI SC SD TN TX UT VT VA WA WV WI WY"
+).split()
+PLACE_WORD = r"border|line|springs|city|river|creek|heights|valley|pass|peak|lake|mountains?|gulch|county|basin|park"
+STATE_NAME = re.compile(
+    r"\b(" + "|".join(sorted(OTHER_STATES, key=len, reverse=True)) + rf")\b(?!\s+(?:{PLACE_WORD})\b)", re.IGNORECASE
+)
+STATE_CODE = re.compile(r",\s*(" + "|".join(STATE_CODES) + r")\b")
+
+
+def sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?])\s+|\n", text) if s.strip()]
+
+
+def banned_in(text: str) -> list[str]:
+    """The banned words in text; "suitable" counts only in a sentence without "candidate"."""
+    found = sorted({m.group(0).lower() for m in BANNED.finditer(text)})
+    if any(SUITABLE.search(s) and "candidate" not in s.lower() for s in sentences(text)):
+        found.append("suitable/suitability")
+    return found
+
+
+def scrub(text: str) -> str:
+    """text without the sentences that use banned wording."""
+    return " ".join(s for s in sentences(text) if not banned_in(s))
+
+
+def other_state(question: str) -> str | None:
+    """The US state other than Colorado that the question names, if any."""
+    m = STATE_NAME.search(question) or STATE_CODE.search(question)
+    return m.group(1) if m else None
+
+
+def free_text(answer: AgentAnswer) -> list[str]:
+    """What the model wrote in prose: the parts the wording check reads."""
+    i = answer.interpretation
+    return [answer.summary, i.area, *i.constraints, *i.not_evaluated, *(p.reasoning for p in answer.candidates)]
+
+
 # ---------------------------------------------------------------- the picks as candidates
 
 
@@ -213,24 +275,71 @@ def check_answer(deps: ScoutDeps, answer: AgentAnswer) -> list[Failure]:
 
     if SCREENING_CAVEAT not in answer.caveats:
         failures.append(Failure("caveat", None, f'caveats must include this sentence exactly: "{SCREENING_CAVEAT}"'))
+
+    words = sorted({w for text in free_text(answer) for w in banned_in(text)})
+    if words:
+        failures.append(
+            Failure(
+                "wording",
+                None,
+                f"The answer uses banned wording ({', '.join(words)}). Rewrite those sentences without the words, "
+                "even to say what is not known: call cells candidates, and say what was screened.",
+            )
+        )
+    state = other_state(deps.question)
+    if state and answer.candidates:
+        failures.append(
+            Failure(
+                "out_of_state",
+                None,
+                f"The question names {state}, which is outside Colorado, and V1 covers Colorado only. Return zero "
+                "candidates, even for a Colorado place with the same name, and say in the summary that V1 covers "
+                "Colorado only; you may suggest a Colorado area to ask about instead.",
+            )
+        )
     return failures
 
 
+def removed_ids(answer: AgentAnswer, failures: list[Failure]) -> list[str]:
+    """The candidates a second failing answer loses: the failing ones, or all of them for out_of_state."""
+    if any(f.kind == "out_of_state" for f in failures):
+        return sorted({p.cell_id for p in answer.candidates})
+    return sorted({f.cell_id for f in failures if f.cell_id is not None})
+
+
 def trim(answer: AgentAnswer, failures: list[Failure]) -> AgentAnswer:
-    """The answer without its failing candidates, with the screening caveat and a caveat naming what was removed."""
-    removed = sorted({f.cell_id for f in failures if f.cell_id is not None})
+    """The answer without its failing candidates or banned wording, with the screening caveat and a caveat naming
+    what was removed."""
+    removed = removed_ids(answer, failures)
     caveats = list(answer.caveats)
     if SCREENING_CAVEAT not in caveats:
         caveats.append(SCREENING_CAVEAT)
     if removed:
-        kinds = sorted({f.kind for f in failures if f.cell_id is not None})
+        kinds = sorted({f.kind for f in failures if f.cell_id is not None or f.kind == "out_of_state"})
         caveats.append(
             f"{len(removed)} candidate(s) removed ({', '.join(removed)}) because they failed the evidence check "
             f"twice ({', '.join(kinds)})."
         )
-    return answer.model_copy(
-        update={"candidates": [c for c in answer.candidates if c.cell_id not in removed], "caveats": caveats}
-    )
+    kept = [c for c in answer.candidates if c.cell_id not in removed]
+    if any(f.kind == "wording" for f in failures):
+        i = answer.interpretation
+        interpretation = i.model_copy(
+            update={
+                "area": scrub(i.area),
+                "constraints": [t for t in i.constraints if not banned_in(t)],
+                "not_evaluated": [t for t in i.not_evaluated if not banned_in(t)],
+            }
+        )
+        kept = [c.model_copy(update={"reasoning": scrub(c.reasoning)}) for c in kept]
+        return answer.model_copy(
+            update={
+                "interpretation": interpretation,
+                "candidates": kept,
+                "summary": scrub(answer.summary),
+                "caveats": caveats,
+            }
+        )
+    return answer.model_copy(update={"candidates": kept, "caveats": caveats})
 
 
 async def validate_output(ctx: RunContext[ScoutDeps], answer: AgentAnswer) -> AgentAnswer:
@@ -242,7 +351,7 @@ async def validate_output(ctx: RunContext[ScoutDeps], answer: AgentAnswer) -> Ag
         ctx.deps.validator_retries += 1
         raise ModelRetry("The answer failed the evidence check:\n- " + "\n- ".join(f.message for f in failures))
     trimmed = trim(answer, failures)
-    ctx.deps.validator_trimmed = sorted({f.cell_id for f in failures if f.cell_id is not None})
+    ctx.deps.validator_trimmed = removed_ids(answer, failures)
     logfire.warn(
         "output validator trimmed the answer",
         removed=json.dumps(ctx.deps.validator_trimmed),
