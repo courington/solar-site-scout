@@ -11,11 +11,12 @@ dependencies = [
     "numpy>=2.2",
     "pyarrow>=21",
     "pydantic>=2.11",
-    "pydantic-ai-slim>=2.80",
+    "pydantic-ai-slim[anthropic]>=2.80",
 ]
 
 [dependency-groups]
 dev = [
+    "pydantic-evals>=2.80",
     "pytest>=8.4",
     "ruff>=0.14",
 ]
@@ -31,7 +32,7 @@ default-groups = ["dev"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", ".."]  # ".." for the eval suite in evals/
 addopts = "-ra --strict-markers"
 
 [tool.ruff]

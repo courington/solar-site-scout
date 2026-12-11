@@ -275,6 +275,17 @@ class Store:
         )
         return {r[0]: dict(zip(EVIDENCE_FIELDS, r, strict=True)) for r in rows}
 
+    def cells_within(
+        self, cell_ids: Sequence[str], max_values: dict[str, float], min_values: dict[str, float]
+    ) -> list[str]:
+        """The cells, in cell_id order, whose values are within every limit; a missing value fails a limit."""
+        unknown = sorted((set(max_values) | set(min_values)) - set(EVIDENCE_FIELDS))
+        if unknown:
+            raise StoreError(f"Unknown field {', '.join(unknown)}.")
+        where = [f" and {f} <= ?" for f in max_values] + [f" and {f} >= ?" for f in min_values]
+        sql = "select cell_id from cells where cell_id in (select unnest(?))" + "".join(where) + " order by cell_id"
+        return [r[0] for r in self._query(sql, (list(cell_ids), *max_values.values(), *min_values.values()))]
+
     def fragment_imagery_date(self, fragment_id: str) -> str:
         emb = self.embeddings()
         return str(emb.imagery_dates[emb.row_of[fragment_id]])

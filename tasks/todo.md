@@ -423,13 +423,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Write the 24 cases in `evals/cases.yaml` by the spec's categories, using `pydantic_evals`. Every property is checked in code against the store. Add the shared checks, recall@10 by running the same filter in DuckDB, and the results file. Add `make evals MODEL=…`. Runs are tagged `eval` in Logfire. **Ask first** before the first live run, since it spends money.
 
 **Acceptance criteria:**
-- [ ] 24 cases with the spec's category counts; no hand-typed expected cell ids
-- [ ] The scorer is tested offline against scripted good and bad answers
-- [ ] A live run writes `evals/results/<model>-<date>.json` with the score, cost, latencies and recall@10
+- [x] 24 cases with the spec's category counts; no hand-typed expected cell ids
+- [x] The scorer is tested offline against scripted good and bad answers
+- [x] A live run writes `evals/results/<model>-<date>.json` with the score, cost, latencies and recall@10
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_evaluators.py`
-- [ ] Live (ask first): `make evals MODEL=<id>` on one candidate
+- [x] Tests pass: `cd api && uv run pytest tests/test_evaluators.py`
+- [x] Live (ask first): `make evals MODEL=<id>` on one candidate
 
 **Dependencies:** Task 16
 

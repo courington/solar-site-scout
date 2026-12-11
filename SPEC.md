@@ -532,6 +532,26 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 
 **Expected values come from the store, not from hand-typed answers.** Each case's checks are written as constraints ("every candidate in county X with slope p90 ≤ 5"), and the scorer also runs the same filter directly in DuckDB and reports **recall@10**: the share of the 10 best cells by the same rank weights that the agent returned. Recall is reported, not gated, in V1.
 
+*How the suite is built (Task 17):*
+
+- **Cases:** `evals/cases.yaml`. Each case has an `id`, a `category`, a `question` and an `expect` block. Its keys are checked against a strict schema (`evals/evaluators.py`), so a misspelled key fails to load. They are:
+  - `area`: a region, a county or "Colorado";
+  - `max` and `min`: limits on `slope_p90_deg`, `flat_fraction`, `south_fraction`, `dense_veg_fraction` and `dev_distance_km`;
+  - candidate counts, `sorted_by_score`, and `constraint_mentions` (a number written as-is or as a percentage);
+  - text the `not_evaluated` list and the summary must include, and patterns no reasoning or summary may match;
+  - `no_forest_wording`, `names_empty_step` (the summary names the step whose result first had 0 cells), `similarity_reference`, and `rank_weights` for recall.
+- **Checks against the store:** limits and areas are checked against the store's values, not the answer's. Evidence is compared to a fresh store read, leaving out similarity, which depends on the run. "Suitable" counts as banned wording in any sentence without "candidate".
+- **Recall@10:** `Store.cells_within` applies the case's area and limits in DuckDB, `ranking.score_cells` orders the result by the case's `rank_weights` (flatness by default), and recall is the share of those top 10 the answer returned. It isn't reported for similarity cases or when the store's filter is empty.
+- **The runner:** `make evals MODEL=<id>` runs the cases one at a time. It stops starting new cases once the run's spend reaches $1 (`--spend-cap`). A budget stop or a provider error fails that case, not the suite. The run is wrapped in a Logfire span tagged `eval`.
+- **Results file:** `evals/results/<model>-<date>.json` holds the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
+- **Feasibility:** every case is checked against the real store, when one is present, to have enough cells to meet its minimum, and the empty case has none.
+- **First live run (2026-12-10, `anthropic:claude-haiku-5-5`, default settings): 5 of 24 passed, $0.12 in total.**
+  - **Budget stops:** 17 of the 19 failures stopped at a per-question cap before answering, 9 on tokens and 8 on wall time.
+  - **Why the token cap bites:** the system prompt and tool descriptions alone take about 7,700 tokens, and every request resends them with the growing tool history. A 4–5 request run therefore uses 32K–40K tokens, far above the 15K target. A token stop lands at 40K–56K because the cap is checked after each request.
+  - **Why the wall-time cap bites:** requests took about 4–6 s each, so the 25 s cap allows about 5.
+  - **Wrong answers:** two cases answered but failed. `combined-colorado-south-flat` returned 0 candidates where the store has 1,452 qualifying cells. `not-possible-interconnection` had "MW" followed by a number in its answer.
+  - **Figures:** mean cost $0.005 a question, p50 latency 21 s, p95 latency 25 s, mean tool calls 3.4. The cost and latency targets, the per-question caps and the choice of model are Task 18's work.
+
 **Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
 
 **CI:**

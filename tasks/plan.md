@@ -105,7 +105,7 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 ### Phase 4: Agent and evals
 - [x] Task 15: Agent with offline tests and Logfire tracing
 - [x] Task 16: Output validator
-- [ ] Task 17: Eval suite (24 cases, scorer, recall@10)
+- [x] Task 17: Eval suite (24 cases, scorer, recall@10)
 - [ ] Task 18: Model comparison, default model and the live eval workflow
 
 ### Checkpoint 5: Agent earns exposure
