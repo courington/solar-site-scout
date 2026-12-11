@@ -23,7 +23,7 @@ A Pydantic AI agent reads the question, turns it into explicit constraints, call
 5. As a user, when I ask for something V1 can't do (interconnection capacity, land ownership, another state), I'm told so plainly, and the parts it can do still run.
 6. As a demo visitor, I can run a few questions for free, see cached answers to the example questions without spending anything, and use an access key for more.
 
-**What the project is built to show.** The engineering is the point as much as the map: typed tool use with Pydantic models at every boundary, embeddings and retrieval over precomputed vectors, an eval suite that runs in CI and is scored, Logfire tracing of every tool call and LLM span, and a per-query cost and latency budget that is enforced, not just measured. It is also a full-stack build, from a one-time data extraction to a deployed backend and a map UI. Terrain is familiar ground: Saka Wilderness computes slope and aspect from DEM tiles, and hike-met computes terrain effort.
+**What the project is built to show.** The engineering is the point as much as the map: typed tool use with Pydantic models at every boundary, embeddings and retrieval over precomputed vectors, an eval suite that is scored and gated in CI, Logfire tracing of every tool call and LLM span, and a per-query cost and latency budget that is enforced, not just measured. It is also a full-stack build, from a one-time data extraction to a deployed backend and a map UI. Terrain is familiar ground: Saka Wilderness computes slope and aspect from DEM tiles, and hike-met computes terrain effort.
 
 **Cell, fragment and block (important):**
 
@@ -419,9 +419,13 @@ The API wraps `SiteScoutAnswer` in a `ScoutResponse` that adds what the model do
 - every `cell_id` came out of `rank_cells` or `describe_cells` in this run;
 - each candidate meets the constraints listed in `interpretation`;
 - every number in `reasoning` appears in that candidate's evidence (within rounding);
-- `caveats` includes the screening-only caveat.
+- `caveats` includes the screening-only caveat;
+- no banned wording in the summary, the interpretation or any reasoning: "buildable", "permitted", "connectable", "guaranteed", "engineering-grade", or "suitable"/"suitability" in a sentence without "candidate". Negated uses count too ("not a measure of suitability");
+- when the question names a US state other than Colorado ("Cheyenne, Wyoming", "Cheyenne, WY"), the answer has no candidates, even for a Colorado place with the same name.
 
-A failure raises `ModelRetry` once with the reason. A second failure returns the answer with the failing candidates removed and a caveat naming why, and the trace marks it.
+A failure raises `ModelRetry` once with the reason. A second failure returns the answer with the failing candidates removed (all of them for another state), sentences with banned wording dropped, and a caveat naming why, and the trace marks it.
+
+*Added in Task 18 (owner, 2026-12-11):* the wording and out-of-state checks. Both failed again and again in the eval rounds while only the prompt asked for them (Evals, rounds 3–6). The run's deps carry the question for the state check. A state name followed by a place word (border, line, springs, city, river, creek, heights, valley, pass, peak, lake, mountain, gulch, county, basin, park) doesn't count, nor do Washington and Arkansas, because Colorado has Washington County, the Arkansas River, Idaho Springs, Ohio City, Missouri Heights and the Michigan and Florida rivers. Two-letter state codes count only after a comma.
 
 *How the checks read (Task 16, `api/sitescout/validator.py`):*
 
@@ -436,6 +440,15 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 ## Model and Cost
 
 - **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
+- **Prices (read 2026-12-11 from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing), USD per million tokens):**
+
+  | Model | Input | Cache write (5 min) | Cache read | Output |
+  |---|---|---|---|---|
+  | Claude Haiku 5.5 (prompts up to 100K tokens) | $0.10 | $0.125 | $0.01 | $0.50 |
+  | Claude Sonnet 5.5 (for reference, not scored) | $2.00 | $2.50 | $0.10 | $10.00 |
+
+  A Haiku 5.5 prompt over 100K tokens costs five times as much; the 80,000-token cap keeps every sitescout request under that line. Gemini and OpenAI prices aren't recorded: those candidates haven't been run (their keys aren't set).
+- **Proposed default (Task 18, for the owner at Checkpoint 5):** Claude Haiku 5.5 with thinking `off` (`SITESCOUT_MODEL=anthropic:claude-haiku-5-5`, `SITESCOUT_THINKING=off`). It is the only candidate scored so far: 21–22 of 24 across four full runs at its last prompt, at $0.0013–0.0019 a question and p95 latency of 11–14 s, against $0.01 and 20 s targets. Thinking off beat the default (medium) by 2 cases and 4–10 s of p95 in the same round, and low thinking scored worst. Not yet compared: a Gemini Flash and an OpenAI mini model (the acceptance criterion asks for three candidates).
 - **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison. So is its thinking level (`SITESCOUT_THINKING`: `off`, `minimal`, `low`, `medium` or `high`, passed as Pydantic AI's provider-neutral `thinking` setting; unset keeps the model's default). Haiku 5.5 thinks at medium effort by default, which costs time on every request, so Task 18 scores each candidate at more than one level.
 - **Prompt caching** is on for every run (Pydantic AI's provider-neutral `cache` setting): every request resends the instructions, the tool schemas and the history so far, and cache reads cost about a tenth of fresh input. Pydantic AI counts cached tokens in `total_tokens`, so caching lowers cost and time to first token but not the token count the cap sees.
 - **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
@@ -450,7 +463,14 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
   *Tokens raised in Task 18 (owner, 2026-12-10), from 15,000 and 40,000:* a full flow takes 6 requests, each resends about 6,000 tokens of instructions and tool schemas, and Pydantic AI counts cached tokens toward the cap (Evals, Task 18 round 1). The cost and request caps stay the guards against spend and runaway loops.
 
   A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend. *Built in Task 15:* `agent.run_scout` passes `UsageLimits(request_limit, total_tokens_limit, cost_limit)` from `thresholds.py` and wraps the run in an `asyncio` timeout; a stop raises `BudgetExceeded` with its reason (`requests`, `tokens`, `cost` or `wall_time`), the steps so far and the usage so far. Cost comes from Pydantic AI's price data. A model with no published price there reports `cost_usd: null`, and its cost cap can't be enforced, so Task 18 picks only priced models.
-- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 18 records the real split from Logfire.
+- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence).
+
+  *Measured in Task 18 from Logfire* (`chat` spans of the two round 4 runs: 48 questions, 222 model requests, Haiku 5.5 with thinking off):
+
+  - **The first request is about 5,600 tokens:** the instructions, the 9 tool schemas and the question. A run takes a median of 4.5 requests, and each resends everything before it.
+  - **Each later request adds a median of about 280 tokens** (a tool call and its summary). The 90th percentile is about 3,350, which is a `rank_cells` or `describe_cells` result with up to 10 cells of evidence.
+  - **Input is 95% of tokens and output 5%.** Of input tokens, 90% are cache reads, 9% cache writes and under 1% uncached.
+  - **Cost goes the other way:** output is 56% of the $0.074, cache writes 25% and cache reads 19%. A cheaper answer means shorter reasoning and summaries, not a shorter prompt.
 - **No vector math or ranking in the model.** Ranking is deterministic, so a cheaper model loses wording quality, not correctness.
 
 ## API Contract
@@ -528,7 +548,7 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 
 ## Evals
 
-Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite runs in CI and is scored, and a drop blocks the merge.
+Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite is run on every change to the agent and scored, CI checks the result, and a drop blocks the merge.
 
 **The suite:** 24 questions in `evals/cases.yaml`, built with `pydantic_evals` (`Dataset`, `Case`, custom `Evaluator`s). Every expected property is checked in code against the store. There is no LLM judge in V1.
 
@@ -560,7 +580,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - **Checks against the store:** limits and areas are checked against the store's values, not the answer's. Evidence is compared to a fresh store read, leaving out similarity, which depends on the run. "Suitable" counts as banned wording in any sentence without "candidate".
 - **Recall@10:** `Store.cells_within` applies the case's area and limits in DuckDB, `ranking.score_cells` orders the result by the case's `rank_weights` (flatness by default), and recall is the share of those top 10 the answer returned. It isn't reported for similarity cases or when the store's filter is empty.
 - **The runner:** `make evals MODEL=<id> [THINKING=<level>]` runs the cases one at a time. It stops starting new cases once the run's spend reaches $1 (`--spend-cap`). A budget stop or a provider error fails that case, not the suite. The run is wrapped in a Logfire span tagged `eval`.
-- **Results file:** `evals/results/<model>[-thinking-<level>]-<date>.json` holds the thinking level, the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
+- **Results file:** `evals/results/<model>[-thinking-<level>]-<date>.json` holds the thinking level, the code hash (CI, below), the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
 - **Feasibility:** every case is checked against the real store, when one is present, to have enough cells to meet its minimum, and the empty case has none.
 - **First live run (2026-12-10, `anthropic:claude-haiku-5-5`, default settings): 5 of 24 passed, $0.12 in total.**
   - **Budget stops:** 17 of the 19 failures stopped at a per-question cap before answering, 9 on tokens and 8 on wall time.
@@ -600,13 +620,32 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **"Suitable" twice** (one per run), both negated ("does not show that any cell is suitable for solar", "not a measure of suitability"). The check is a hard rule and stays strict, so these are real failures.
   - **Wyoming failed in both runs:** the model screened "Cheyenne County, Colorado instead". The prompt now says a place named with another state is outside Colorado even when a Colorado county or town has the same name. Not yet re-run.
   - **The 21 run's 50 MW failure was a scorer bug:** "It has no interconnection or grid capacity data, so no cells can be identified as having 50 MW…" is a disclaimer, but the rule allowed only three words between "no" and "data". It now allows five, with this sentence as a test. Re-scored with the fix, that run is 22 of 24; the results file keeps the score as recorded.
+- **Task 18, round 5 (2026-12-11):** the Wyoming case alone, three times with thinking off, after the same-named-place rule: 3 of 3 passed, all with zero candidates and no tool calls ($0.0016 in total). The full suite hasn't been re-run on this prompt.
+- **Task 18, round 6 (2026-12-11, thinking off, full suite on the final prompt; $0.04): 21 of 24.** Mean cost $0.0017, p50 8.2 s, p95 12.2 s.
+  - **Wyoming failed again** inside the full run (10 candidates from Cheyenne County, Colorado), although it passed 3 of 3 alone in round 5. The prompt rule isn't reliable.
+  - **"Suitability" again**, negated ("not evidence of solar use or suitability"): a failure in every round so far.
+  - **One trimmed answer:** the model picked 2 cells beyond the 10 km limit, even after the validator's retry.
+  - The first two keep recurring and the output validator doesn't check either; only the eval does. *So the validator now checks both (Agent and Tools, Output validator).* This run's results file is committed for the record; it came from the code before those checks, so the gate looks only at the newer run.
+- **Task 18, round 7 (2026-12-11, thinking off, with the validator's wording and out-of-state checks; $0.04): 24 of 24.** Mean cost $0.0018, p50 8.0 s, p95 14.1 s, median about 35,000 tokens, at most 62,443.
+  - **6 cases used the validator's one retry,** most for a number in reasoning that wasn't in the evidence (the older check). The out-of-state check sent Wyoming back once, and the second answer had no candidates.
+  - **The wording check never fired:** the model didn't use a banned word in this run, so the check is tested offline but not yet seen working live.
+  - Mean recall@10 fell to 0.38, from 0.46–0.51 in rounds 4–6 (reported, not gated). Not yet investigated.
+  - **One run, not a new norm:** run-to-run variance has been about ±2 cases.
 
 **Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
 
 **CI:**
 
 - **Every push:** offline tests only. The agent runs against Pydantic AI's `TestModel` and `FunctionModel` (scripted tool calls), so the tools, the validator and the scorer are tested without a provider key.
-- **Pull requests that touch `api/sitescout/agent.py`, `tools.py`, `models.py` or `thresholds.py`, or `evals/`, and every push to `main`:** the live eval job runs the 24 cases against `SITESCOUT_MODEL`. It fails below 22 of 24, or more than 2 cases below the latest `main` result. A run spends at most $1 (the job sets a lower daily cap through the same spend guard as the API).
+- **Live evals run locally; CI gates the committed results** (*decided 2026-12-11, owner*). GitHub holds no provider key and no store. On a public repository a key in Actions is exposed to every dependency and action the job runs, and the store can't be committed or released before Open Question 3 is settled. So the owner runs `make evals` on the change and commits the results file with it, and CI checks that file offline.
+- **The gated files** (`GATED_FILES` in `evals/run.py`): `api/sitescout/agent.py`, `tools.py`, `models.py`, `thresholds.py` and `validator.py`, and `evals/cases.yaml`, `evaluators.py` and `run.py`. Each results file records `code_hash`, a SHA-256 of their paths and contents, taken as the run starts.
+- **The gate** (`.github/workflows/evals.yml`, `evals/gate.py`; `make gate` runs it locally) runs on pull requests that touch the gated files, `evals/gate.py`, `evals/results/` or the workflow, and on pushes to `main` that do. It compares the change with `main`'s tree: the PR's base commit, or on a push the commit before it.
+  - If the gated files match `main`'s, it passes with nothing to check.
+  - Otherwise, among the results files the change adds for the default model and thinking level (`anthropic:claude-haiku-5-5`, `off`, in `gate.py` until Decision 7 is confirmed), the newest must have the current `code_hash`.
+  - That file must score at least 22 of 24, and no more than 2 cases below `main`'s latest committed results file for that model and level. With no file on `main` for them, only the 22 bar applies.
+  - A file with a different hash, or from before hashes were recorded, means the code changed after the run: the gate fails and asks for a fresh `make evals`.
+- **What this gives up:** CI doesn't run the model. A results file is only as honest as whoever ran it, which suits a one-owner project. Live runs in CI can return later behind a protected environment with a capped key, once the store has a home the job may read (Out of Scope).
+- **Spend:** each local run stops at $1 (`--spend-cap`). Every change to a gated file costs a fresh run, about $0.04 on Haiku 5.5.
 - **Model comparison:** `make evals MODEL=<id>` runs any candidate locally and writes a results file; the README's table comes from these files.
 
 ## Observability
@@ -678,6 +717,7 @@ Frontend unit:  make test-unit
 E2E:            make test-e2e
 All offline:    make test
 Evals (live):   make evals MODEL=<model id> [THINKING=<level>]  (needs a provider key; spends money)
+Eval gate:      make gate [MODEL=<id>] [THINKING=<level>]  (offline; what CI's evals job runs)
 Examples:       make examples               (regenerates cached example answers)
 Deploy:         make deploy                 (modal deploy; Railway deploys the frontend from main)
 Lint:           cd api && uv run ruff check · cd web && npm run lint
@@ -717,6 +757,7 @@ evals/
   cases.yaml               → the 24 cases
   evaluators.py            → property checks and recall@10
   run.py                   → runs a model over the cases, writes results/
+  gate.py                  → CI's offline gate: a fresh results file, 22 of 24, at most 2 below main
   results/                 → one JSON per run (committed for the README table)
 data/                      → the store (git-ignored; built by make extract, uploaded to the Volume)
 web/src/
@@ -732,7 +773,7 @@ docs/
   demo.gif
 supabase/migrations/<timestamp>_scout_runs.sql
 .github/workflows/ci.yml   → offline tests on every push
-.github/workflows/evals.yml → live evals (paths filter + main)
+.github/workflows/evals.yml → eval gate over committed results (paths filter + main)
 ```
 
 ## Code Style
@@ -843,18 +884,18 @@ All 10 match their values: flat cells are flat, lit cells hold towns, dense-vege
 1. Task 1's probe has run, and Open Questions 1–6 are answered in this spec with the source of each answer.
 2. `make extract` builds the store for every Colorado cell from pinned dataset revisions, and a rerun gives byte-identical Parquet.
 3. The flagship question returns at least 5 candidates that meet every constraint in the interpretation, with evidence that matches the store.
-4. The eval suite scores at least 22 of 24 on the chosen default model, in CI, with results committed.
+4. The eval suite scores at least 22 of 24 on the chosen default model, with results committed and checked by CI's eval gate.
 5. Median cost per live question is $0.01 or less and p95 latency is 20 s or less on the eval suite, measured from Logfire.
 6. Every live answer and eval run appears in Logfire with tool spans, token counts and cost.
 7. The public demo is deployed: examples load without a model call, the per-IP limit and daily cap work (tested live once each), and an access key raises the limit.
 8. The UI shows interpretation, candidates on the map, the evidence card, steps, usage, the caveat and the attributions.
-9. `make test` passes locally and in CI; the eval workflow passes on `main`.
+9. `make test` passes locally and in CI; the eval gate passes on `main`.
 10. The README has the architecture diagram, the demo GIF, and the cost and model-choice notes below.
 11. Manual checks 1–3 are done and recorded here.
 
 ## README and Demo
 
-- **Architecture diagram** (`docs/architecture.svg`): Major TOM on Hugging Face → one-time extraction → Parquet + DuckDB store in a Modal Volume → FastAPI + Pydantic AI agent on Modal (tools, validator, usage limits) → Vue + Mapbox on Railway; Logfire beside the backend; Supabase for usage; the eval job in GitHub Actions against the same agent.
+- **Architecture diagram** (`docs/architecture.svg`): Major TOM on Hugging Face → one-time extraction → Parquet + DuckDB store in a Modal Volume → FastAPI + Pydantic AI agent on Modal (tools, validator, usage limits) → Vue + Mapbox on Railway; Logfire beside the backend; Supabase for usage; the eval gate in GitHub Actions over committed results.
 - **60-second demo GIF** (`docs/demo.gif`): type the flagship question → steps appear → candidates on the map → open the top cell's evidence card → open the steps list → show the usage line. Recorded on the deployed site, not locally.
 - **Cost and model choice:** a table from `evals/results/` with each candidate model's score out of 24, median cost, p50 and p95 latency, and the date prices were read; which model is the default and why; what the daily cap and per-query caps are.
 - **Evals:** what the suite checks, how to run it, and the current score with a link to the latest results file.
@@ -885,6 +926,7 @@ These go in the README and, in short form, in the UI caveat.
 - **Saved searches, accounts, sharing a result by link.**
 - **Imperial units toggle.**
 - **An LLM judge for reasoning quality** in the evals.
+- **Live evals in CI:** run the suite in GitHub Actions behind a protected environment (the owner approves each run) with a dedicated, spend-capped provider key, once the store has a source the job may read. V1 gates committed results instead (Evals, CI).
 - **One consistent nighttime-light year:** EOG's annual VNL 2024 for every cell, instead of Major TOM's per-cell years. Deferred because it adds a dataset and a registration step (Checkpoint 1).
 
 ## Future
@@ -905,7 +947,7 @@ These go in the README and, in short form, in the UI caveat.
 4. **Vector search:** a numpy matrix in memory (about 25,000 × the embedding dimension, under 150 MB as float32) over DuckDB `vss`. *Default proposed; simpler, and fast enough at this size.* *Measured in Task 11: 22,111 × 1,152 float32 is 101.9 MB, loads in 0.2 s, and a search over all of Colorado takes about 20 ms.*
 5. **Places:** counties and presets from `regions.json`, no geocoding service. *Default proposed; keeps runs deterministic and evals stable.*
 6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
-7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.*
+7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.* **Proposed:** Claude Haiku 5.5 with thinking off (Model and Cost), pending the Gemini and OpenAI comparison.
 8. **Directory names:** `api/` and `web/`. *Default proposed; rename before Task 2 if you'd rather use project-specific names, as Saka Wilderness does with `green/` and `gates/`.*
 9. **Name:** the repository is already public as `solar-site-scout`. Keep `sitescout` as the package name until approval, then decide on Plainsight or another name before the demo is deployed or announced. A rename later means renaming the repository, the package and the Modal app.
 

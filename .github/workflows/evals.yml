@@ -1,0 +1,75 @@
+# The eval gate (SPEC.md, Evals, CI). Offline: no provider key and no store in GitHub (owner, 2026-12-11).
+# Live evals run on the owner's machine (`make evals`) and the results file is committed with the change. This
+# job checks that a change to the gated files (evals/run.py GATED_FILES) adds a results file produced by that
+# exact code, scoring at least 22 of 24 and no more than 2 cases below main's latest result.
+name: evals
+
+on:
+  pull_request:
+    paths:
+      - api/sitescout/agent.py
+      - api/sitescout/tools.py
+      - api/sitescout/models.py
+      - api/sitescout/thresholds.py
+      - api/sitescout/validator.py
+      - evals/cases.yaml
+      - evals/evaluators.py
+      - evals/run.py
+      - evals/gate.py
+      - evals/results/**
+      - .github/workflows/evals.yml
+  push:
+    branches: [main]
+    paths:
+      - api/sitescout/agent.py
+      - api/sitescout/tools.py
+      - api/sitescout/models.py
+      - api/sitescout/thresholds.py
+      - api/sitescout/validator.py
+      - evals/cases.yaml
+      - evals/evaluators.py
+      - evals/run.py
+      - evals/gate.py
+      - evals/results/**
+      - .github/workflows/evals.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # main's results come from the base commit
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no floating major tag is published)
+        with:
+          working-directory: api
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+
+      - name: Install
+        working-directory: api
+        run: uv sync --locked
+
+      - name: Main's tree
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p base
+          if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
+            git archive "$BASE" api/sitescout evals | tar -x -C base
+          fi
+
+      - name: Gate
+        working-directory: api
+        env:
+          PYDANTIC_AI_NO_BANNER: "1"
+        run: PYTHONPATH=.. uv run python -m evals.gate --base ../base

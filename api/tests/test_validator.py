@@ -16,7 +16,7 @@ from sitescout.agent import run_scout
 from sitescout.models import SCREENING_CAVEAT, AgentAnswer, AreaQuery, CandidatePick, CellIds, RankRequest
 from sitescout.store import Store
 from sitescout.tools import ScoutDeps, describe_cells, rank_cells, resolve_area
-from sitescout.validator import build_answer, check_answer, parse_constraint, validate_output
+from sitescout.validator import build_answer, check_answer, other_state, parse_constraint, validate_output
 from tests.fixtures.build_fixture_store import STORE_DIR
 
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("ignore::pydantic_ai.usage.CostNotFoundWarning")]
@@ -127,6 +127,79 @@ async def test_a_missing_caveat_fails(store: Store) -> None:
     deps, ranked = await ranked_run(store)
     (f,) = check_answer(deps, answer(good_answer(ranked, caveats=["Screening only."])))
     assert f.kind == "caveat" and f.cell_id is None and SCREENING_CAVEAT in f.message
+
+
+# ---------------------------------------------------------------- wording and scope
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "Similarity is not evidence of solar use or suitability.",  # from a live run (Task 18, round 6)
+        "This ranks visual likeness only: it does not show that any cell is suitable for solar.",
+        "No cell here is guaranteed or connectable.",
+        "These are buildable sites.",
+    ],
+)
+async def test_banned_wording_fails_even_negated(store: Store, summary: str) -> None:
+    deps, ranked = await ranked_run(store)
+    (f,) = check_answer(deps, answer(good_answer(ranked, summary=summary)))
+    assert f.kind == "wording" and f.cell_id is None and "banned wording" in f.message
+
+
+async def test_suitable_next_to_candidate_and_banned_words_in_reasoning(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    assert check_answer(deps, answer(good_answer(ranked, summary="Three suitable candidate cells."))) == []
+    data = good_answer(ranked)
+    data["candidates"][1]["reasoning"] = "Flat and permitted."
+    (f,) = check_answer(deps, answer(data))
+    assert f.kind == "wording" and "permitted" in f.message
+
+
+async def test_a_second_wording_failure_drops_those_sentences(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    deps.validator_retries = 1
+    data = good_answer(ranked, summary="Three cells ranked by flatness. Not a measure of suitability.")
+    data["candidates"][0]["reasoning"] += " Not guaranteed."
+    trimmed = await validate_output(SimpleNamespace(deps=deps), answer(data))
+    assert trimmed.summary == "Three cells ranked by flatness."
+    assert "guaranteed" not in trimmed.candidates[0].reasoning and trimmed.candidates[0].reasoning
+    assert len(trimmed.candidates) == 3 and deps.validator_trimmed == []
+
+
+@pytest.mark.parametrize(
+    ("question", "state"),
+    [
+        ("Find flat land near Cheyenne, Wyoming", "Wyoming"),
+        ("Flat land near Cheyenne, WY", "WY"),
+        ("Flat land in western Nebraska", "Nebraska"),
+        ("Flat land in New Mexico near the border", "New Mexico"),
+        ("Flat land in Kiowa County", None),
+        ("Flat land in Washington County", None),  # a Colorado county
+        ("Land along the Arkansas River", None),
+        ("Flat land near Idaho Springs", None),
+        ("Flat land near Ohio City", None),
+        ("Flat land near the Utah border", None),
+        ("Cells that look like Cogentrix of Alamosa", None),
+    ],
+)
+def test_other_state(question: str, state: str | None) -> None:
+    assert other_state(question) == state
+
+
+async def test_candidates_for_another_state_fail_then_are_all_removed(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    deps.question = "Find flat land near Cheyenne, Wyoming"
+    (f,) = check_answer(deps, answer(good_answer(ranked)))
+    assert f.kind == "out_of_state" and "Wyoming" in f.message and "zero candidates" in f.message
+    assert check_answer(deps, answer(good_answer(ranked, candidates=[]))) == []
+
+    with pytest.raises(ModelRetry, match="Wyoming"):
+        await validate_output(SimpleNamespace(deps=deps), answer(good_answer(ranked)))
+    trimmed = await validate_output(SimpleNamespace(deps=deps), answer(good_answer(ranked)))
+    assert trimmed.candidates == []
+    assert deps.validator_trimmed == ["436U_892L", "436U_895L", "450U_899L"]
+    assert build_answer(deps, trimmed).candidates == []
 
 
 # ---------------------------------------------------------------- numbers within rounding
@@ -295,3 +368,11 @@ async def test_the_agent_trims_after_a_second_bad_answer_and_marks_the_trace(sto
     (span,) = [s for s in capfire.exporter.exported_spans_as_dict() if s["name"] == "scout run"]
     assert span["attributes"]["validator_retries"] == 1
     assert span["attributes"]["validator_trimmed"] == '["436U_892L"]'
+
+
+async def test_the_agent_returns_no_candidates_for_another_state(store: Store, capfire) -> None:
+    # The scripted model screens a Colorado area every time; the question's state reaches the validator
+    run = await run_scout("Find flat land near Cheyenne, Wyoming", store, model=FunctionModel(scripted(bad_times=0)))
+    assert run.answer.candidates == []
+    (span,) = [s for s in capfire.exporter.exported_spans_as_dict() if s["name"] == "scout run"]
+    assert span["attributes"]["validator_retries"] == 1

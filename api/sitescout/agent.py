@@ -236,7 +236,7 @@ async def run_scout(
     settings = thinking_settings(thinking)
     if not model:
         raise RuntimeError("SITESCOUT_MODEL is not set; give a Pydantic AI model id such as 'anthropic:<model>'.")
-    deps = ScoutDeps(store=store)
+    deps = ScoutDeps(store=store, question=question)
     name = model_id(model)
     start = time.perf_counter()
     run = None

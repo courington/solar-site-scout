@@ -11,6 +11,7 @@ evals/results/details/, which git ignores.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,18 @@ from sitescout.store import Store
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS_DIR = ROOT / "evals" / "results"
 DATA_DIR = ROOT / "data"
+# SPEC.md, Evals (CI): the files a results file vouches for. A change to any of them needs a fresh run before the
+# PR merges; the CI gate compares this hash with the one in the PR's newest results file.
+GATED_FILES = (
+    "api/sitescout/agent.py",
+    "api/sitescout/tools.py",
+    "api/sitescout/models.py",
+    "api/sitescout/thresholds.py",
+    "api/sitescout/validator.py",
+    "evals/cases.yaml",
+    "evals/evaluators.py",
+    "evals/run.py",
+)
 # SPEC.md, Evals (CI): a run spends at most $1
 DEFAULT_SPEND_CAP_USD = 1.0
 
@@ -97,6 +110,7 @@ def results_record(
     date: str,
     manifest: dict[str, Any],
     thinking: str | None = None,
+    code: str | None = None,
 ) -> dict[str, Any]:
     """The results file's content: scores and aggregates only, no cell ids or per-cell values."""
     cases = []
@@ -131,6 +145,7 @@ def results_record(
         "model": model,
         "thinking": thinking or "default",
         "date": date,
+        "code_hash": code,
         "sources": manifest.get("sources", {}),
         "score": {"passed": sum(c["passed"] for c in cases), "total": len(cases)},
         "summary": {
@@ -143,6 +158,14 @@ def results_record(
         },
         "cases": cases,
     }
+
+
+def code_hash(root: Path = ROOT) -> str:
+    """SHA-256 over the gated files' paths and contents: which code a results file was produced by."""
+    h = hashlib.sha256()
+    for name in GATED_FILES:
+        h.update(name.encode() + b"\0" + (root / name).read_bytes() + b"\0")
+    return h.hexdigest()
 
 
 def file_stem(model: str, date: str, thinking: str | None = None) -> str:
@@ -196,6 +219,7 @@ async def main() -> None:
     manifest = json.loads((args.data / "manifest.json").read_text())
     cases = [c for c in load_cases(args.cases) if not args.only or c.id in args.only]
     today = Date.today().isoformat()
+    code = code_hash()  # before the run: an edit made while it runs isn't what it measured
     thinking = args.thinking or os.environ.get("SITESCOUT_THINKING") or None
     with logfire.span(
         "sitescout evals", _tags=["eval"], model=args.model, thinking=thinking or "default", cases=len(cases)
@@ -203,7 +227,7 @@ async def main() -> None:
         report, details = await run_cases(
             build_dataset(cases, store), store, args.model, args.spend_cap, thinking=thinking
         )
-    record = results_record(report, details, model_id(args.model), today, manifest, thinking=thinking)
+    record = results_record(report, details, model_id(args.model), today, manifest, thinking=thinking, code=code)
 
     stem = free_stem(RESULTS_DIR, file_stem(record["model"], today, thinking))
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)

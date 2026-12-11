@@ -1,5 +1,5 @@
 # Offline checks on every push and pull request: lint and tests, no provider keys,
-# no dataset downloads. Live evals run in a separate workflow (Task 18).
+# no dataset downloads. The eval gate (committed results files) runs in evals.yml.
 name: ci
 
 on:

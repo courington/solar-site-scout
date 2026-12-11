@@ -6,13 +6,14 @@ Quick routing guide for AI agents working in this repo. Start here, then open th
 
 **Source of truth:** [`SPEC.md`](SPEC.md) (approved). Plan: [`tasks/plan.md`](tasks/plan.md). Task list: [`tasks/todo.md`](tasks/todo.md).
 
-**Status:** pre-build. Task 1 (the dataset probe) is in progress. Until Task 2 lands, the layout and commands below are the plan, not the tree.
+**Status:** Tasks 1–17 are merged; Task 18 (model choice and the live eval workflow) is in progress. Parts of the layout below (`api/deploy/`, `web/`) are still the plan, not the tree.
 
 ## How work happens here
 
 - **Pick up the next unchecked task** in `tasks/todo.md`. Each task lists its acceptance criteria, verification command and the files it should touch. Stay inside them.
 - **Stop at checkpoints.** A `## Checkpoint` in `tasks/todo.md` is a human review. Report and wait; don't roll on into the next phase.
 - **Spec first.** If a decision changes (a threshold, a model field, a file layout, a data assumption), update `SPEC.md` in the same change, before or with the code. New ideas go under the spec's "Out of Scope (Deferred)" list, not into the current task.
+- **Changing the agent or the evals:** a PR that touches the gated files (`GATED_FILES` in `evals/run.py`) needs a fresh `make evals` results file from that exact code, or CI's eval gate fails. That run spends money, so ask the owner first. `make gate` checks it locally.
 - **Branches and PRs:** work on a branch, open a PR into `main`. **Never merge a PR or turn on auto-merge** without explicit permission from the owner.
 - **The repo is SHA-1.** It was briefly created as SHA-256 and recreated. If `git fetch` says `mismatched algorithms`, the local clone is a stale SHA-256 one: clone again rather than working around it.
 
@@ -59,7 +60,7 @@ api/
   scripts/        one-off scripts, e.g. probe_major_tom.py (not agent tools)
   deploy/         modal_app.py
   tests/          fixtures/ holds the synthetic 20-cell store
-evals/            cases.yaml (24 cases) · evaluators.py · run.py · results/
+evals/            cases.yaml (24 cases) · evaluators.py · run.py · gate.py · results/
 web/src/          lib/ (api.ts, format.ts) · stores/scout.ts · components/ · views/
 data/             the extracted store: git-ignored, built by `make extract`
 tasks/            plan.md · todo.md
@@ -113,6 +114,7 @@ make dev                                  # backend :8000, frontend :5173
 cd api && uv run python -m scripts.probe_major_tom   # Task 1 probe
 make extract                              # build data/ (one-time, needs the extract group)
 make evals MODEL=<model id>               # live evals: spends money, ask first
+make gate                                 # offline: is the committed results file fresh and good enough?
 make deploy                               # Modal: ask first
 ```
 

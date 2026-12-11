@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend lint format probe extract evals
+.PHONY: help install test test-backend lint format probe extract evals gate
 
 UV := cd api && uv
 
@@ -43,3 +43,8 @@ evals: ## Live evals: MODEL=<pydantic-ai model id> [THINKING=<level>] [ARGS="--o
 	@test -n "$(MODEL)" || (echo "Give a model: make evals MODEL=<pydantic-ai model id>"; exit 2)
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
 		PYTHONPATH=.. uv run python -m evals.run --model "$(MODEL)" $(if $(THINKING),--thinking "$(THINKING)") $(ARGS)
+
+gate: ## Offline eval gate against origin/main, as CI runs it: [MODEL=<id>] [THINKING=<level>]
+	@base=$$(mktemp -d) && git fetch -q origin main && git archive origin/main api/sitescout evals | tar -x -C "$$base" && \
+		cd api && PYTHONPATH=.. uv run python -m evals.gate --base "$$base" \
+		$(if $(MODEL),--model "$(MODEL)") $(if $(THINKING),--thinking "$(THINKING)")

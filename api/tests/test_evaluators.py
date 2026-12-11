@@ -408,6 +408,8 @@ async def test_the_record_names_the_thinking_level(store: Store) -> None:
     )
     assert results_record(report, details, model="m", date="d", manifest={})["thinking"] == "default"
     assert results_record(report, details, model="m", date="d", manifest={}, thinking="low")["thinking"] == "low"
+    assert results_record(report, details, model="m", date="d", manifest={})["code_hash"] is None
+    assert results_record(report, details, model="m", date="d", manifest={}, code="c0de")["code_hash"] == "c0de"
 
 
 def test_a_second_run_on_the_same_day_gets_its_own_file(tmp_path) -> None:
