@@ -6,7 +6,7 @@ Quick routing guide for AI agents working in this repo. Start here, then open th
 
 **Source of truth:** [`SPEC.md`](SPEC.md) (approved). Plan: [`tasks/plan.md`](tasks/plan.md). Task list: [`tasks/todo.md`](tasks/todo.md).
 
-**Status:** Tasks 1–21 are merged: the agent, evals, the HTTP API, spend control, and the backend live on Modal (Checkpoint 6 passed). Phase 6 (the web app, Task 22 on) is next, and `web/` is still the plan, not the tree.
+**Status:** Tasks 1–21 are merged: the agent, evals, the HTTP API, spend control, and the backend live on Modal (Checkpoint 6 passed). Phase 6, the web app, is under way: Task 22 adds `web/` with the API client, formatting and the Pinia store; the map and components (Tasks 23–25) come next.
 
 ## How work happens here
 
@@ -109,7 +109,7 @@ tasks/            plan.md · todo.md
 ```bash
 make install                              # backend and frontend dependencies
 make test                                 # all offline tests, no keys needed
-make lint                                 # ruff + eslint
+make lint                                 # ruff, then eslint and vue-tsc
 make dev                                  # backend :8000, frontend :5173
 cd api && uv run python -m scripts.probe_major_tom   # Task 1 probe
 make extract                              # build data/ (one-time, needs the extract group)

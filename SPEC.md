@@ -574,6 +574,28 @@ Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad ques
 - **Access key:** a small "Have an access key?" field, stored in `sessionStorage` and sent as `X-Access-Key`.
 - State lives in a Pinia store (`useScoutStore`). Formatting (units, rounding, wording) is pure TypeScript in `lib/format.ts`. Values are shown in metric (km, m, degrees) because the data is metric; an imperial toggle is deferred.
 
+*Built in Task 22 (`web/`):*
+
+- **`lib/api.ts`** mirrors the backend's models as TypeScript types (`ScoutResponse`, `CellEvidence`, `ErrorResponse` and the rest) and wraps the five endpoints. `X-Access-Key` is added to `POST /scout` only when a key is set; whitespace counts as none, and the other endpoints never send it.
+  - A failed request throws `ApiError` with the status, the backend's `ErrorResponse` when there is one, and `Retry-After` in seconds. FastAPI's own 404 and 422 bodies give their `detail`. A server that can't be reached is status 0.
+- **`lib/format.ts`**, all metric:
+  - Distances: one decimal under 10 km ("3.2 km"), then whole kilometres.
+  - Elevations: whole metres ("1,650 m"). Slopes: one decimal ("1.9°").
+  - Fractions: whole percentages. A share above 0 never reads "0%" (it reads "<1%"), and one below 1 never reads "100%" (">99%").
+  - Cost: two significant figures under a dollar ("$0.0025", "$0.006"), then cents. Durations: "6.4 s", then "1 min 5 s".
+  - Scores: two decimals, or "not ranked" for a cell only `describe_cells` returned. A missing value reads "no data".
+  - `modelName` turns `anthropic:claude-haiku-5-5` into "Haiku 5.5", and `usageLine` gives "$0.006 · 6.4 s · Haiku 5.5".
+- **`useScoutStore`** holds:
+  - The question and the run's status (`idle`, `running`, `done` or `error`), with the start time for the spinner.
+  - The answer on show and the error, if any.
+  - The examples, the access key (in memory until Task 25), and the selected and hovered cell.
+  - Rules: a question outside 10–500 characters isn't sent, and a second can't start while one runs. An example picked while a live question runs replaces it, and the live answer is dropped when it arrives. An error leaves the examples usable.
+- **Development:** `VITE_API_URL` stays empty in development. Vite passes `/scout`, `/examples`, `/cells` and `/health` to the backend on :8000, so local runs need no CORS. A deployed build sets `VITE_API_URL` to the Modal URL (Task 26).
+- **Tooling:** TypeScript 6.0, because typescript-eslint doesn't support 7 yet. vue-tsc type-checks; ESLint runs eslint-plugin-vue with typescript-eslint's type-checked rules; Vitest runs the unit tests. Node 26, from `web/.nvmrc`.
+  - `make test-unit` runs Vitest, and `make test` runs it after pytest. `make lint` adds ESLint and the type check.
+  - CI's `web` job lints, type-checks, tests and builds.
+- **For Task 24:** a `Candidate` carries its score but not the score's terms (`RankedCell.terms` stops at the agent). The evidence card's term bars need `terms` added to `Candidate` in `models.py`, a gated file, so that change needs a fresh eval run (ask first).
+
 ## Evals
 
 Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite is run on every change to the agent and scored, CI checks the result, and a drop blocks the merge.
@@ -793,7 +815,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 
 - **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies. uvicorn serves the app locally (`make dev`; dev group only, owner-approved 2026-12-11).
 - **Extraction (`api/extract/`, a separate `extract` dependency group):** **huggingface_hub** and fsspec for range reads of Parquet, **rasterio** to read the GeoTIFF bytes, numpy. None of these ship to the runtime image.
-- **Frontend (`web/`):** Vue 3, TypeScript, Pinia, mapbox-gl, Vite.
+- **Frontend (`web/`):** Vue 3, TypeScript, Pinia, mapbox-gl, Vite; npm, Node 26. vue-tsc type-checks and ESLint (eslint-plugin-vue, typescript-eslint) lints (Task 22).
 - **Database:** Supabase Postgres for `scout_runs` and `access_keys` only. Cell data never goes in Postgres.
 - **Hosting:** Modal (backend and extraction job), Railway (static frontend).
 - **Testing:** pytest, Vitest, Playwright; pydantic-evals for the eval suite.
@@ -817,7 +839,7 @@ Deploy:         make deploy                 (modal deploy; Railway deploys the f
 Lint:           cd api && uv run ruff check · cd web && npm run lint
 ```
 
-Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` (keys the IP hash), `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
+Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` (keys the IP hash), `DAILY_SPEND_CAP_USD`. Frontend, in `web/.env.example`: `VITE_API_URL` (empty in development, where Vite passes the API paths to :8000) and `VITE_MAPBOX_TOKEN` (URL-restricted public token).
 
 ## Project Structure
 

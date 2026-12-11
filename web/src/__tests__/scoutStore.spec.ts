@@ -1,0 +1,231 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ACCESS_KEY_HEADER, ApiError, createApi, parseRetryAfter, type Api } from '../lib/api'
+import { setApi, useScoutStore } from '../stores/scout'
+import { anExample, aResponse } from './fixtures'
+
+const QUESTION = 'Flat, unforested land within 15 km of a lit area in Weld County'
+
+type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  })
+}
+
+function sentHeaders(fetchMock: FetchMock, call = 0): Headers {
+  const init = fetchMock.mock.calls[call]?.[1]
+  return new Headers(init?.headers)
+}
+
+let fetchMock: FetchMock
+let previous: Api
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  fetchMock = vi.fn<typeof fetch>()
+  previous = setApi(createApi({ baseUrl: 'http://api.test/', fetch: fetchMock }))
+})
+
+afterEach(() => {
+  setApi(previous)
+})
+
+describe('the access key', () => {
+  it('is not sent when none is set', async () => {
+    fetchMock.mockResolvedValueOnce(json(aResponse()))
+    const store = useScoutStore()
+    store.question = QUESTION
+
+    await store.ask()
+
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('http://api.test/scout')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(init?.body as string)).toEqual({ question: QUESTION })
+    expect(sentHeaders(fetchMock).has(ACCESS_KEY_HEADER)).toBe(false)
+  })
+
+  it('is not sent when it is only whitespace', async () => {
+    fetchMock.mockResolvedValueOnce(json(aResponse()))
+    const store = useScoutStore()
+    store.question = QUESTION
+    store.setAccessKey('   ')
+
+    await store.ask()
+
+    expect(store.hasAccessKey).toBe(false)
+    expect(sentHeaders(fetchMock).has(ACCESS_KEY_HEADER)).toBe(false)
+  })
+
+  it('is sent, trimmed, as X-Access-Key once it is set', async () => {
+    fetchMock.mockResolvedValue(json(aResponse()))
+    const store = useScoutStore()
+    store.question = QUESTION
+    store.setAccessKey('  ssk_test-key  ')
+
+    await store.ask()
+
+    expect(store.hasAccessKey).toBe(true)
+    expect(sentHeaders(fetchMock).get(ACCESS_KEY_HEADER)).toBe('ssk_test-key')
+
+    store.setAccessKey('')
+    await store.ask()
+    expect(sentHeaders(fetchMock, 1).has(ACCESS_KEY_HEADER)).toBe(false)
+  })
+
+  it('is never sent with the examples', async () => {
+    fetchMock.mockResolvedValueOnce(json([anExample()]))
+    const store = useScoutStore()
+    store.setAccessKey('ssk_test-key')
+
+    await store.loadExamples()
+
+    expect(fetchMock.mock.calls[0]![0]).toBe('http://api.test/examples')
+    expect(sentHeaders(fetchMock).has(ACCESS_KEY_HEADER)).toBe(false)
+  })
+})
+
+describe('asking a question', () => {
+  it('runs, then shows the live answer', async () => {
+    const response = aResponse()
+    let resolve!: (r: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    const store = useScoutStore()
+    store.question = `  ${QUESTION}  `
+
+    const pending = store.ask()
+    expect(store.status).toBe('running')
+    expect(store.startedAt).not.toBeNull()
+    expect(store.canAsk).toBe(false)
+
+    resolve(json(response))
+    await pending
+
+    expect(store.status).toBe('done')
+    expect(store.startedAt).toBeNull()
+    expect(store.isCached).toBe(false)
+    expect(store.candidates.map((c) => c.cell_id)).toEqual(['454U_863L'])
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ question: QUESTION })
+  })
+
+  it('does not send a question that is too short or too long', async () => {
+    const store = useScoutStore()
+    store.question = 'too short'
+    expect(store.questionTooShort).toBe(true)
+    await store.ask()
+
+    store.question = 'x'.repeat(501)
+    expect(store.questionTooLong).toBe(true)
+    await store.ask()
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(store.status).toBe('idle')
+  })
+
+  it('keeps the rate-limit error and its wait, and the examples stay usable', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json([anExample()]))
+      .mockResolvedValueOnce(
+        json(
+          { error: 'rate_limited', reason: null, message: 'Five questions an hour without an access key.', steps: [], usage: null },
+          429,
+          { 'Retry-After': '3553' },
+        ),
+      )
+    const store = useScoutStore()
+    await store.loadExamples()
+    store.question = QUESTION
+
+    await store.ask()
+
+    expect(store.status).toBe('error')
+    expect(store.error).toBeInstanceOf(ApiError)
+    expect(store.error?.status).toBe(429)
+    expect(store.error?.code).toBe('rate_limited')
+    expect(store.error?.retryAfterS).toBe(3553)
+    expect(store.error?.message).toBe('Five questions an hour without an access key.')
+
+    store.showExample(store.examples[0]!)
+    expect(store.status).toBe('done')
+    expect(store.error).toBeNull()
+    expect(store.isCached).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads FastAPI’s own error detail, and names an unreachable server', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ detail: 'Not Found' }, 404))
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+    const store = useScoutStore()
+    store.question = QUESTION
+
+    await store.ask()
+    expect(store.error?.status).toBe(404)
+    expect(store.error?.code).toBeNull()
+    expect(store.error?.message).toBe('Not Found')
+
+    await store.ask()
+    expect(store.error?.status).toBe(0)
+    expect(store.error?.message).toBe('The sitescout server could not be reached.')
+  })
+
+  it('drops a live answer that arrives after an example was picked', async () => {
+    let resolve!: (r: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    const store = useScoutStore()
+    store.question = QUESTION
+    const example = anExample()
+
+    const pending = store.ask()
+    store.showExample(example)
+    resolve(json(aResponse({ cell_id: '452U_881L' })))
+    await pending
+
+    expect(store.status).toBe('done')
+    expect(store.question).toBe(example.question)
+    expect(store.isCached).toBe(true)
+    expect(store.candidates.map((c) => c.cell_id)).toEqual(['454U_863L'])
+  })
+})
+
+describe('examples', () => {
+  it('shows a stored answer at once, without a request', () => {
+    const store = useScoutStore()
+    store.selectCell('999U_999L')
+
+    store.showExample(anExample())
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(store.status).toBe('done')
+    expect(store.isCached).toBe(true)
+    expect(store.selectedCellId).toBeNull()
+    store.selectCell('454U_863L')
+    expect(store.selectedCandidate?.rank).toBe(1)
+  })
+
+  it('records a failure to load them', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('upstream error', { status: 502 }))
+    const store = useScoutStore()
+
+    await store.loadExamples()
+
+    expect(store.examples).toEqual([])
+    expect(store.examplesError?.status).toBe(502)
+    expect(store.examplesError?.message).toBe('The server answered 502.')
+  })
+})
+
+describe('parseRetryAfter', () => {
+  it('reads delta-seconds and ignores anything else', () => {
+    expect(parseRetryAfter('3553')).toBe(3553)
+    expect(parseRetryAfter(' 60 ')).toBe(60)
+    expect(parseRetryAfter(null)).toBeNull()
+    expect(parseRetryAfter('Wed, 21 Oct 2026 07:28:00 GMT')).toBeNull()
+    expect(parseRetryAfter('-1')).toBeNull()
+  })
+})

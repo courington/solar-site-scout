@@ -1,5 +1,5 @@
-# Offline checks on every push and pull request: lint and tests, no provider keys,
-# no dataset downloads. The eval gate (committed results files) runs in evals.yml.
+# Offline checks on every push and pull request: lint and tests, no provider keys, no dataset downloads.
+# The web job also type-checks and builds the frontend. The eval gate (committed results files) runs in evals.yml.
 name: ci
 
 on:
@@ -39,3 +39,32 @@ jobs:
 
       - name: Test
         run: uv run pytest
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint and type-check
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
