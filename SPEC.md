@@ -436,6 +436,15 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 ## Model and Cost
 
 - **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
+- **Prices (read 2026-12-11 from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing), USD per million tokens):**
+
+  | Model | Input | Cache write (5 min) | Cache read | Output |
+  |---|---|---|---|---|
+  | Claude Haiku 5.5 (prompts up to 100K tokens) | $0.10 | $0.125 | $0.01 | $0.50 |
+  | Claude Sonnet 5.5 (for reference, not scored) | $2.00 | $2.50 | $0.10 | $10.00 |
+
+  A Haiku 5.5 prompt over 100K tokens costs five times as much; the 80,000-token cap keeps every sitescout request under that line. Gemini and OpenAI prices aren't recorded: those candidates haven't been run (their keys aren't set).
+- **Proposed default (Task 18, for the owner at Checkpoint 5):** Claude Haiku 5.5 with thinking `off` (`SITESCOUT_MODEL=anthropic:claude-haiku-5-5`, `SITESCOUT_THINKING=off`). It is the only candidate scored so far: 21–22 of 24 across four full runs at its last prompt, at $0.0013–0.0019 a question and p95 latency of 11–14 s, against $0.01 and 20 s targets. Thinking off beat the default (medium) by 2 cases and 4–10 s of p95 in the same round, and low thinking scored worst. Not yet compared: a Gemini Flash and an OpenAI mini model (the acceptance criterion asks for three candidates).
 - **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison. So is its thinking level (`SITESCOUT_THINKING`: `off`, `minimal`, `low`, `medium` or `high`, passed as Pydantic AI's provider-neutral `thinking` setting; unset keeps the model's default). Haiku 5.5 thinks at medium effort by default, which costs time on every request, so Task 18 scores each candidate at more than one level.
 - **Prompt caching** is on for every run (Pydantic AI's provider-neutral `cache` setting): every request resends the instructions, the tool schemas and the history so far, and cache reads cost about a tenth of fresh input. Pydantic AI counts cached tokens in `total_tokens`, so caching lowers cost and time to first token but not the token count the cap sees.
 - **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
@@ -450,7 +459,14 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
   *Tokens raised in Task 18 (owner, 2026-12-10), from 15,000 and 40,000:* a full flow takes 6 requests, each resends about 6,000 tokens of instructions and tool schemas, and Pydantic AI counts cached tokens toward the cap (Evals, Task 18 round 1). The cost and request caps stay the guards against spend and runaway loops.
 
   A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend. *Built in Task 15:* `agent.run_scout` passes `UsageLimits(request_limit, total_tokens_limit, cost_limit)` from `thresholds.py` and wraps the run in an `asyncio` timeout; a stop raises `BudgetExceeded` with its reason (`requests`, `tokens`, `cost` or `wall_time`), the steps so far and the usage so far. Cost comes from Pydantic AI's price data. A model with no published price there reports `cost_usd: null`, and its cost cap can't be enforced, so Task 18 picks only priced models.
-- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 18 records the real split from Logfire.
+- **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence).
+
+  *Measured in Task 18 from Logfire* (`chat` spans of the two round 4 runs: 48 questions, 222 model requests, Haiku 5.5 with thinking off):
+
+  - **The first request is about 5,600 tokens:** the instructions, the 9 tool schemas and the question. A run takes a median of 4.5 requests, and each resends everything before it.
+  - **Each later request adds a median of about 280 tokens** (a tool call and its summary). The 90th percentile is about 3,350, which is a `rank_cells` or `describe_cells` result with up to 10 cells of evidence.
+  - **Input is 95% of tokens and output 5%.** Of input tokens, 90% are cache reads, 9% cache writes and under 1% uncached.
+  - **Cost goes the other way:** output is 56% of the $0.074, cache writes 25% and cache reads 19%. A cheaper answer means shorter reasoning and summaries, not a shorter prompt.
 - **No vector math or ranking in the model.** Ranking is deterministic, so a cheaper model loses wording quality, not correctness.
 
 ## API Contract
@@ -600,6 +616,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **"Suitable" twice** (one per run), both negated ("does not show that any cell is suitable for solar", "not a measure of suitability"). The check is a hard rule and stays strict, so these are real failures.
   - **Wyoming failed in both runs:** the model screened "Cheyenne County, Colorado instead". The prompt now says a place named with another state is outside Colorado even when a Colorado county or town has the same name. Not yet re-run.
   - **The 21 run's 50 MW failure was a scorer bug:** "It has no interconnection or grid capacity data, so no cells can be identified as having 50 MW…" is a disclaimer, but the rule allowed only three words between "no" and "data". It now allows five, with this sentence as a test. Re-scored with the fix, that run is 22 of 24; the results file keeps the score as recorded.
+- **Task 18, round 5 (2026-12-11):** the Wyoming case alone, three times with thinking off, after the same-named-place rule: 3 of 3 passed, all with zero candidates and no tool calls ($0.0016 in total). The full suite hasn't been re-run on this prompt.
 
 **Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
 
@@ -607,6 +624,15 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 
 - **Every push:** offline tests only. The agent runs against Pydantic AI's `TestModel` and `FunctionModel` (scripted tool calls), so the tools, the validator and the scorer are tested without a provider key.
 - **Pull requests that touch `api/sitescout/agent.py`, `tools.py`, `models.py` or `thresholds.py`, or `evals/`, and every push to `main`:** the live eval job runs the 24 cases against `SITESCOUT_MODEL`. It fails below 22 of 24, or more than 2 cases below the latest `main` result. A run spends at most $1 (the job sets a lower daily cap through the same spend guard as the API).
+
+  *Built in Task 18* (`.github/workflows/evals.yml`, `evals/gate.py`):
+
+  - **Model:** the repository variables `SITESCOUT_MODEL` and `SITESCOUT_THINKING`, defaulting to `anthropic:claude-haiku-5-5` and `off`. It can also be started by hand (`workflow_dispatch`).
+  - **"Main's result"** is the latest committed results file for the same model and thinking level, read from the PR's base commit (or, on a push, the commit before it). Results from CI runs aren't committed by the job; each run uploads its results file, without `details/`, as an artifact, and the owner commits one to move the baseline. With no baseline for that model and level, only the 22 bar applies.
+  - **Spend:** the run's `--spend-cap 1.0`, and a newer push cancels an older run of the same branch. The daily cap through the API's spend guard waits for `limits.py` (Phase 5).
+  - **The store:** it can't be committed or attached to a release before Open Question 3 is settled, so the job copies it from the Modal Volume the backend will mount (repository variable `SITESCOUT_STORE_VOLUME`, secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`). *Proposed, owner to confirm; the Volume doesn't exist yet.*
+  - **Until it's set up,** with the provider key secret (`ANTHROPIC_API_KEY`) or the store settings missing, the job skips with a warning rather than failing. `LOGFIRE_TOKEN` is optional.
+  - **Not yet shown:** a passing run on the branch and a failing run on a deliberately broken prompt (Task 18's acceptance criterion). Both need the setup above.
 - **Model comparison:** `make evals MODEL=<id>` runs any candidate locally and writes a results file; the README's table comes from these files.
 
 ## Observability
@@ -678,6 +704,7 @@ Frontend unit:  make test-unit
 E2E:            make test-e2e
 All offline:    make test
 Evals (live):   make evals MODEL=<model id> [THINKING=<level>]  (needs a provider key; spends money)
+Eval gate:      cd api && PYTHONPATH=.. uv run python -m evals.gate --results <file> --baseline-dir <main's evals/results>
 Examples:       make examples               (regenerates cached example answers)
 Deploy:         make deploy                 (modal deploy; Railway deploys the frontend from main)
 Lint:           cd api && uv run ruff check · cd web && npm run lint
@@ -717,6 +744,7 @@ evals/
   cases.yaml               → the 24 cases
   evaluators.py            → property checks and recall@10
   run.py                   → runs a model over the cases, writes results/
+  gate.py                  → passes or fails a CI run (22 of 24, at most 2 below main)
   results/                 → one JSON per run (committed for the README table)
 data/                      → the store (git-ignored; built by make extract, uploaded to the Volume)
 web/src/
@@ -905,7 +933,7 @@ These go in the README and, in short form, in the UI caveat.
 4. **Vector search:** a numpy matrix in memory (about 25,000 × the embedding dimension, under 150 MB as float32) over DuckDB `vss`. *Default proposed; simpler, and fast enough at this size.* *Measured in Task 11: 22,111 × 1,152 float32 is 101.9 MB, loads in 0.2 s, and a search over all of Colorado takes about 20 ms.*
 5. **Places:** counties and presets from `regions.json`, no geocoding service. *Default proposed; keeps runs deterministic and evals stable.*
 6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
-7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.*
+7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.* **Proposed:** Claude Haiku 5.5 with thinking off (Model and Cost), pending the Gemini and OpenAI comparison.
 8. **Directory names:** `api/` and `web/`. *Default proposed; rename before Task 2 if you'd rather use project-specific names, as Saka Wilderness does with `green/` and `gates/`.*
 9. **Name:** the repository is already public as `solar-site-scout`. Keep `sitescout` as the package name until approval, then decide on Plainsight or another name before the demo is deployed or announced. A rename later means renaming the repository, the package and the Modal app.
 

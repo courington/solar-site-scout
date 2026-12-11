@@ -6,7 +6,7 @@ Quick routing guide for AI agents working in this repo. Start here, then open th
 
 **Source of truth:** [`SPEC.md`](SPEC.md) (approved). Plan: [`tasks/plan.md`](tasks/plan.md). Task list: [`tasks/todo.md`](tasks/todo.md).
 
-**Status:** pre-build. Task 1 (the dataset probe) is in progress. Until Task 2 lands, the layout and commands below are the plan, not the tree.
+**Status:** Tasks 1–17 are merged; Task 18 (model choice and the live eval workflow) is in progress. Parts of the layout below (`api/deploy/`, `web/`) are still the plan, not the tree.
 
 ## How work happens here
 
@@ -59,7 +59,7 @@ api/
   scripts/        one-off scripts, e.g. probe_major_tom.py (not agent tools)
   deploy/         modal_app.py
   tests/          fixtures/ holds the synthetic 20-cell store
-evals/            cases.yaml (24 cases) · evaluators.py · run.py · results/
+evals/            cases.yaml (24 cases) · evaluators.py · run.py · gate.py · results/
 web/src/          lib/ (api.ts, format.ts) · stores/scout.ts · components/ · views/
 data/             the extracted store: git-ignored, built by `make extract`
 tasks/            plan.md · todo.md
