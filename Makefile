@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend test-unit lint format probe extract evals gate dev examples upload-data modal-secret deploy
+.PHONY: help install test test-backend test-unit lint format probe extract evals gate dev dev-api dev-web examples upload-data modal-secret deploy
 
 UV := cd api && uv
 
@@ -52,7 +52,13 @@ evals: ## Live evals: MODEL=<pydantic-ai model id> [THINKING=<level>] [ARGS="--o
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
 		PYTHONPATH=.. uv run python -m evals.run --model "$(MODEL)" $(if $(THINKING),--thinking "$(THINKING)") $(ARGS)
 
-dev: ## Backend on :8000 against data/ (or SITESCOUT_DATA_DIR); reads .env; spend control only if Supabase is set
+dev: ## Backend on :8000 and frontend on :5173 together (Ctrl-C stops both)
+	@$(MAKE) --no-print-directory -j2 dev-api dev-web
+
+dev-web: ## Frontend on :5173; Vite passes the API paths to :8000. Reads web/.env.local for VITE_MAPBOX_TOKEN
+	$(WEB) run dev
+
+dev-api: ## Backend on :8000 against data/ (or SITESCOUT_DATA_DIR); reads .env; spend control only if Supabase is set
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
 		uv run uvicorn sitescout.api:dev --factory --reload --port 8000 --no-access-log
 

@@ -5,4 +5,8 @@ export default defineConfigWithVueTs(
   { ignores: ['dist/**', 'node_modules/**', 'e2e/**', 'playwright-report/**', 'test-results/**'] },
   pluginVue.configs['flat/recommended'],
   vueTsConfigs.recommendedTypeChecked,
+  {
+    // SPEC.md names the component files; Attribution.vue is one word.
+    rules: { 'vue/multi-word-component-names': ['error', { ignores: ['Attribution'] }] },
+  },
 )

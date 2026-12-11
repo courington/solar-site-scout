@@ -578,13 +578,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** `HomeView` with the full-height Mapbox map (Outdoors with a satellite toggle), the faint cell grid from `/cells.geojson`, and the question box with example buttons. Running state shows the spinner with elapsed seconds. Without a Mapbox token, the map shows its "unavailable" note.
 
 **Acceptance criteria:**
-- [ ] Clicking an example loads the stored answer instantly, labeled "Example answer (cached)"
-- [ ] A live question shows the spinner and elapsed time, then results
-- [ ] The page works without a Mapbox token, minus the map
+- [x] Clicking an example loads the stored answer instantly, labeled "Example answer (cached)"
+- [x] A live question shows the spinner and elapsed time, then results
+- [x] The page works without a Mapbox token, minus the map
 
 **Verification:**
-- [ ] Tests pass: `make test-unit` (`HomeView.spec.ts`)
-- [ ] Manual check: `make dev` against the local backend
+- [x] Tests pass: `make test-unit` (`HomeView.spec.ts`)
+- [x] Manual check: `make dev` against the local backend
 
 **Dependencies:** Task 22
 
