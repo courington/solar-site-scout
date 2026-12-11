@@ -1,23 +1,31 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend lint format probe extract evals gate dev examples upload-data modal-secret deploy
+.PHONY: help install test test-backend test-unit lint format probe extract evals gate dev examples upload-data modal-secret deploy
 
 UV := cd api && uv
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
 
-install: ## Install backend dependencies, including the extract group
-	$(UV) sync --all-groups
+WEB := cd web && npm
 
-test: test-backend ## Run every offline test suite
+install: ## Install backend dependencies (with the extract group) and frontend dependencies
+	$(UV) sync --all-groups
+	$(WEB) ci
+
+test: test-backend test-unit ## Run every offline test suite
 
 test-backend: ## Backend tests (pytest)
 	$(UV) run pytest
 
-lint: ## Lint and check formatting
+test-unit: ## Frontend unit tests (Vitest)
+	$(WEB) test
+
+lint: ## Lint and check formatting (ruff), then lint and type-check the frontend (eslint, vue-tsc)
 	$(UV) run ruff check . ../evals
 	$(UV) run ruff format --check . ../evals
+	$(WEB) run lint
+	$(WEB) run typecheck
 
 format: ## Apply formatting and safe lint fixes
 	$(UV) run ruff format . ../evals

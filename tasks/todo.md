@@ -555,12 +555,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Vite + Vue 3 + TypeScript in `web/`, with ESLint and Vitest. Write `lib/api.ts` (typed from `ScoutResponse`, sends `X-Access-Key`), `lib/format.ts` (units and rounding, all metric) and `useScoutStore`. Add `make test-unit`.
 
 **Acceptance criteria:**
-- [ ] The store sends `X-Access-Key` only when one is set
-- [ ] Formatting covers km, m, degrees, percentages, cost and seconds, with tests
-- [ ] `npm run lint` and `make test-unit` pass in CI
+- [x] The store sends `X-Access-Key` only when one is set
+- [x] Formatting covers km, m, degrees, percentages, cost and seconds, with tests
+- [x] `npm run lint` and `make test-unit` pass in CI
 
 **Verification:**
-- [ ] Tests pass: `make test-unit`
+- [x] Tests pass: `make test-unit`
 
 **Dependencies:** Task 19 (can run alongside Tasks 20–21)
 
