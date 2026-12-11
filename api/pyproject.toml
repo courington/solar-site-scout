@@ -17,6 +17,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+deploy = [
+    "modal>=1.7.0",
+]
 dev = [
     "pydantic-evals>=2.80",
     "pytest>=8.4",

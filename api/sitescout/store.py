@@ -133,6 +133,11 @@ def _norm(name: str) -> str:
     return " ".join(words)
 
 
+# The files a running Store and the API open: what make upload-data puts in the Modal Volume. Extraction's
+# work/ and lit_blocks.parquet stay local; examples.json, written by make examples, is optional.
+STORE_FILES = ("manifest.json", "cells.parquet", "embeddings.parquet", "regions.json", "reference_sites.json")
+
+
 class Store:
     """Read-only access to a store directory (data/ in production, tests/fixtures/store/ in tests)."""
 

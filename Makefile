@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend lint format probe extract evals gate dev
+.PHONY: help install test test-backend lint format probe extract evals gate dev examples upload-data modal-secret deploy
 
 UV := cd api && uv
 
@@ -52,3 +52,23 @@ gate: ## Offline eval gate against origin/main, as CI runs it: [MODEL=<id>] [THI
 	@base=$$(mktemp -d) && git fetch -q origin main && git archive origin/main api/sitescout evals | tar -x -C "$$base" && \
 		cd api && PYTHONPATH=.. uv run python -m evals.gate --base "$$base" \
 		$(if $(MODEL),--model "$(MODEL)") $(if $(THINKING),--thinking "$(THINKING)")
+
+# Modal: each of these spends money or changes something remote, so ask the owner first.
+
+examples: ## Regenerate data/examples.json, one live run per example question; reads .env (spends money: ask first)
+	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
+		SITESCOUT_MODEL=$${SITESCOUT_MODEL:-anthropic:claude-haiku-5-5} SITESCOUT_THINKING=$${SITESCOUT_THINKING:-off} \
+		uv run python -m scripts.make_examples
+
+upload-data: ## Copy the store's files, and examples.json if present, to the Modal Volume (ask first)
+	cd api && { uv run modal volume create sitescout-data 2>/dev/null || true; } && \
+		for f in $$(uv run python -c "from sitescout.store import STORE_FILES; print(*STORE_FILES)") \
+			$$(test -f ../data/examples.json && echo examples.json); do \
+			uv run modal volume put --force sitescout-data "../data/$$f" "/$$f" || exit 1; done && \
+		uv run modal volume ls sitescout-data /
+
+modal-secret: ## Create or replace the Modal secret `sitescout` from .env, without printing a value (ask first)
+	cd api && uv run python -m scripts.modal_secret ../.env
+
+deploy: ## Deploy the backend to Modal (ask first)
+	cd api && uv run modal deploy deploy/modal_app.py
