@@ -410,6 +410,16 @@ The API wraps `SiteScoutAnswer` in a `ScoutResponse` that adds what the model do
 
 A failure raises `ModelRetry` once with the reason. A second failure returns the answer with the failing candidates removed and a caveat naming why, and the trace marks it.
 
+*How the checks read (Task 16, `api/sitescout/validator.py`):*
+
+- **Ids and evidence:** `rank_cells` and `describe_cells` record on the run's deps every cell they returned, with its evidence and rank score. A candidate must be one of those. Its evidence must equal the store's values, re-read through `store.cell_rows`, with similarity taken from the tool's result. A ranked candidate's score must equal its rank score.
+- **Constraints:** each clause of `interpretation.constraints` that names a known field, an operator and a number is checked against the stored evidence. A clause can be split on "and", ";" or ",".
+  - Fields: slope p90, flat fraction, south fraction, dense vegetation, distance to development or lit area, by name or by column.
+  - Operators: `<=`, `≥`, "under", "within", "at least" and the like.
+  - Other clauses, such as the area or a similarity search, aren't checked. The prompt asks for the tools' applied form, for example `slope_p90_deg <= 5.0`.
+- **Numbers in reasoning:** each number must equal an evidence value at the precision it's written; "94%" matches 0.94. Cell ids are skipped, and an ISO date must be one of the evidence's dates. The candidate's rank and score, the constraint values, and the 5° that defines flat fraction also count, so the example reasoning above passes.
+- **The retry and the trim:** the agent allows two output retries, the validator's one plus one for an answer that doesn't fit the schema. A trimmed answer keeps the remaining candidates' ranks. The trim is marked on the `scout run` span (`validator_trimmed`, the removed ids) and logged as a warning with the reasons.
+
 ## Model and Cost
 
 - **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.

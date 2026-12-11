@@ -47,7 +47,11 @@ class ScoutDeps:
     store: Store
     sets: CellSets = field(default_factory=CellSets)
     steps: list[Step] = field(default_factory=list)  # filled by agent.StepRecorder as tools run
-    validator_retries: int = 0  # answers the output validator sent back (Task 16)
+    validator_retries: int = 0  # answers the output validator sent back
+    validator_trimmed: list[str] = field(default_factory=list)  # candidates it removed after the retry
+    # What rank_cells and describe_cells returned this run: the only cells an answer may name
+    returned: dict[str, CellEvidence] = field(default_factory=dict)
+    ranked_scores: dict[str, float] = field(default_factory=dict)
 
 
 # Two retries per tool: enough for the model to fix a name or an id, not enough to loop.
@@ -315,6 +319,9 @@ async def rank_cells(ctx: RunContext[ScoutDeps], r: RankRequest) -> RankResult:
         )
         for i, (c, score, terms) in enumerate(ranked, start=1)
     ]
+    for c in cells:
+        ctx.deps.returned[c.evidence.cell_id] = c.evidence
+        ctx.deps.ranked_scores[c.evidence.cell_id] = c.score
     return RankResult(cell_set_id=s.cell_set_id, ranked_from=len(ids), cells=cells)
 
 
@@ -330,4 +337,7 @@ async def describe_cells(ctx: RunContext[ScoutDeps], q: CellIds) -> list[CellEvi
     unknown = [c for c in ids if c not in rows]
     if unknown:
         raise ModelRetry(f"No Colorado cell {', '.join(unknown)}. Use cell_ids returned by rank_cells or find_similar.")
-    return [evidence(ctx.deps.store, rows[c], None, None) for c in ids]
+    described = [evidence(ctx.deps.store, rows[c], None, None) for c in ids]
+    for e in described:
+        ctx.deps.returned.setdefault(e.cell_id, e)  # keep rank_cells' copy, which may carry similarity
+    return described
