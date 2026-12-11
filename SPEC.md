@@ -857,6 +857,21 @@ agent = Agent(model, deps_type=ScoutDeps, output_type=AgentAnswer, toolsets=[sco
 
 All 10 match their values: flat cells are flat, lit cells hold towns, dense-vegetation cells are forest or green fields, and both snow-risk mountain cells are snow-covered with NDVI near 0.
 
+**Manual check 2 (Task 18, 2026-12-11).** The flagship question ("Find flat, unforested land within 10 km of existing development in eastern Colorado that could suit utility-scale solar"), asked live on the default model (Haiku 5.5, thinking off) through `sitescout.ask`. Claude compared the top 5 cells against Esri World Imagery for each footprint. That imagery is recent, not from the cells' Sentinel-2 dates.
+
+- **Cost and latency:** $0.0025, 11.8 s, 6 requests, 42,443 tokens. The steps were the eastern Colorado preset (996 cells), terrain (817), vegetation (638), development (362), then the top 10 ranked. The constraints matched the question, and all 10 candidates met them.
+- **A first try ran with the model's default thinking (medium),** because the local `.env` left `SITESCOUT_THINKING` unset. It cost $0.0050, took 23.2 s and 7 requests, and returned the same top 5. Pydantic AI also warned that Anthropic rejected a replayed thinking block because the request prefix changed between turns. That warning doesn't appear with thinking off, which is the default; not investigated further.
+
+| Rank | Cell | Values | What the imagery shows |
+|---|---|---|---|
+| 1 | 454U_863L, Sedgwick | slope p90 1.2°, flat 1.00, 0.5 km to lit, dense veg 0.0003, 2023-02-27 winter | Flat dryland fields with a few center pivots and farmsteads |
+| 2 | 452U_881L, Weld | 1.8°, flat 1.00, 0.7 km, 0.0, 2022-06-15 summer | Flat dryland fields and rangeland on a section-road grid; no town in view, so the light is likely farm or oil and gas sites (Limitations) |
+| 3 | 437U_891L, Lincoln | 2.2°, flat 1.00, 0.6 km, 0.0002, 2021-03-19 spring | Flat strip-farmed fields and shallow draws, with a small town on the highway at the center |
+| 4 | 425U_898L, Prowers | 1.7°, flat 1.00, 0.5 km, 0.0015, 2020-01-31 winter | Rangeland and a reservoir, irrigated pivots in one corner and a green riparian strip along the east side |
+| 5 | 451U_885L, Weld | 2.1°, flat 1.00, 0.7 km, 0.0027, 2023-02-27 winter | Rangeland and many irrigated pivots, with several farm or industrial facilities |
+
+All 5 are flat, open plains with no forest, and the ranking makes sense for a first-pass screen. **One weakness:** ranks 4 and 5 have winter imagery, in which their irrigated pivots read as almost no dense vegetation; in summer those pivots are green. The "low vegetation" rank weight therefore favours cells whose only image is from winter. The answer flags snow risk, but the score doesn't account for it (Limitations, one image per cell). A possible fix, not in V1: don't credit low vegetation to a cell with `snow_risk`.
+
 ## Boundaries
 
 - **Always:**
@@ -927,6 +942,7 @@ These go in the README and, in short form, in the UI caveat.
 - **Imperial units toggle.**
 - **An LLM judge for reasoning quality** in the evals.
 - **Live evals in CI:** run the suite in GitHub Actions behind a protected environment (the owner approves each run) with a dedicated, spend-capped provider key, once the store has a source the job may read. V1 gates committed results instead (Evals, CI).
+- **No low-vegetation credit for winter imagery:** in ranking, don't credit low dense vegetation to a cell with `snow_risk`, whose irrigated fields can read as bare (Manual check 2).
 - **Comparing other providers' models:** a Gemini Flash and an OpenAI mini model through the same `make evals MODEL=<id>`. Deferred by the owner (2026-12-11) to avoid funding those platforms for a personal project.
 - **One consistent nighttime-light year:** EOG's annual VNL 2024 for every cell, instead of Major TOM's per-cell years. Deferred because it adds a dataset and a registration step (Checkpoint 1).
 

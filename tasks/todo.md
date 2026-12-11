@@ -453,7 +453,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Verification:**
 - [x] Live: `make evals MODEL=anthropic:claude-haiku-5-5` at default, low and off thinking (Evals, Task 18 rounds 1–7)
-- [ ] Manual check: Manual check 2 (flagship question) recorded
+- [x] Manual check: Manual check 2 (flagship question) recorded (2026-12-11: $0.0025, 11.8 s; the top 5 make sense, with a winter-imagery weakness noted)
 
 **Dependencies:** Task 17
 
