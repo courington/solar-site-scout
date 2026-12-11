@@ -6,6 +6,7 @@ level aren't secret; deploy/modal_app.py sets them. SUPABASE_POOLER_URL, the pub
 aren't needed: the backend reaches Supabase only through its REST API with the secret key.
 """
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -17,27 +18,30 @@ OPTIONAL = ("DAILY_SPEND_CAP_USD",)
 SECRET_NAMES = REQUIRED + OPTIONAL
 
 
-def secret_lines(dotenv: str) -> list[str]:
-    """The .env lines that go in the secret: SECRET_NAMES with a value, in file order. Raises if one is missing."""
-    lines = [
-        line
-        for line in dotenv.splitlines()
-        if "=" in line and line.split("=", 1)[0].strip() in SECRET_NAMES and line.split("=", 1)[1].strip()
-    ]
-    present = {line.split("=", 1)[0].strip() for line in lines}
-    missing = [n for n in REQUIRED if n not in present]
+def secret_values(dotenv: str) -> dict[str, str]:
+    """The secret's values from .env text: SECRET_NAMES with a value, quotes removed. Raises if one is missing."""
+    values = {}
+    for line in dotenv.splitlines():
+        name, sep, value = line.partition("=")
+        name, value = name.strip().removeprefix("export "), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if sep and name in SECRET_NAMES and value:
+            values[name] = value
+    missing = [n for n in REQUIRED if n not in values]
     if missing:
         raise SystemExit(f"Set {', '.join(missing)} in .env first.")
-    return lines
+    return values
 
 
 def main() -> None:
-    lines = secret_lines(Path(sys.argv[1]).read_text())
-    print(f"secret {SECRET_NAME}: {' '.join(line.split('=', 1)[0].strip() for line in lines)}")
-    with tempfile.NamedTemporaryFile("w", suffix=".env") as f:  # created readable by this user only
-        f.write("\n".join(lines) + "\n")
+    values = secret_values(Path(sys.argv[1]).read_text())
+    print(f"secret {SECRET_NAME}: {' '.join(values)}")
+    # Modal's --from-dotenv needs python-dotenv; --from-json needs nothing extra
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:  # created readable by this user only
+        json.dump(values, f)
         f.flush()
-        subprocess.run(["modal", "secret", "create", "--force", SECRET_NAME, "--from-dotenv", f.name], check=True)
+        subprocess.run(["modal", "secret", "create", "--force", SECRET_NAME, "--from-json", f.name], check=True)
 
 
 if __name__ == "__main__":

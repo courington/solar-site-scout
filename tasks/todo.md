@@ -524,12 +524,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** `deploy/modal_app.py` sets up the ASGI app (`sitescout.api:serve`), the read-only Volume holding `data/` and the one secret (which now also holds `IP_HASH_SECRET`). Check which address Modal gives the app (the socket or `X-Forwarded-For`) and set `Limits.forwarded_hops` to match, or every visitor shares one hourly limit. `make examples` regenerates the cached example answers; `make deploy` deploys. Measure cold- and warm-start latency. **Ask first** before the first deploy and the Volume upload.
 
 **Acceptance criteria:**
-- [ ] Deployed `/health` reports the manifest and model
-- [ ] `/examples` serves stored answers with `cached: true` and no model spend
-- [ ] Cold and warm latencies recorded in the spec
+- [x] Deployed `/health` reports the manifest and model
+- [x] `/examples` serves stored answers with `cached: true` and no model spend (no model span in its trace)
+- [x] Cold and warm latencies recorded in the spec
 
 **Verification:**
-- [ ] Command: `make deploy`, then `curl` `/health` and `/examples`
+- [x] Command: `make deploy`, then `curl` `/health` and `/examples` (2026-12-11)
 - [ ] Manual check: Checkpoint 6's live limit tests
 
 **Dependencies:** Task 20
@@ -643,7 +643,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Task 26: End-to-end tests and Railway deployment
 
-**Description:** Playwright tests against mocked `/examples` and `/scout`: an example loads, a question runs, a 429 is handled. Add `make test-e2e` and the CI step. Deploy the static build to Railway with `VITE_API_URL` and the URL-restricted Mapbox token. **Ask first** before the first Railway deploy.
+**Description:** Playwright tests against mocked `/examples` and `/scout`: an example loads, a question runs, a 429 is handled. Add `make test-e2e` and the CI step. Deploy the static build to Railway with `VITE_API_URL` and the URL-restricted Mapbox token, and allow the Railway origin in the backend's CORS settings (it has none yet; Task 21). **Ask first** before the first Railway deploy.
 
 **Acceptance criteria:**
 - [ ] The three e2e flows in the spec pass in CI without a Mapbox token

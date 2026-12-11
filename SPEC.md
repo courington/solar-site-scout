@@ -754,6 +754,28 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - It hasn't been applied to the real project.
 - **Access keys** are minted with `cd api && uv run python -m scripts.new_access_key --label <who> [--days N]`. It stores the hash and prints the key once.
 
+*Built in Task 21 (`api/deploy/modal_app.py`; deployed 2026-12-11 at `https://courington--sitescout.us-east.modal.run`):*
+
+- **Image:** Python 3.12 with the runtime dependencies from `uv.lock` (`uv sync --no-default-groups`, so no dev, extract or deploy group), plus the `sitescout` package. The model (`anthropic:claude-haiku-5-5`) and thinking level (`off`) are set in the image, as Decision 7 chose them. They aren't secret.
+- **Volume `sitescout-data`,** mounted read-only at `/data`. `make upload-data` copies `store.STORE_FILES` (manifest, cells, embeddings, regions, reference sites: about 98 MB) and `examples.json`. Extraction's `work/` and `lit_blocks.parquet` stay local.
+- **Secret `sitescout`,** separate from the owner's other Modal apps. `make modal-secret` builds it from `.env` and holds exactly `ANTHROPIC_API_KEY`, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` and, when set, `DAILY_SPEND_CAP_USD`. The values pass through a private temporary JSON file and are never printed. The Supabase pooler URL, publishable key and JWKS URL stay out: the backend uses only the REST API.
+- **Scale:** at most 2 containers of 20 concurrent requests each, scaled to zero after 5 idle minutes, with a 90 s request timeout. The spend cap bounds model cost; this bounds compute.
+- **The caller's address:** per the Modal client's runtime source, Modal's edge sets the ASGI client to the caller's address and strips any `X-Forwarded-For` the caller sends, so `forwarded_hops` stays 0. *To confirm live in Checkpoint 6:* a logged run's `ip_hash` should match the HMAC of the asking machine's public address, even with a forged `X-Forwarded-For`.
+- **Cached examples** (`make examples`, 2026-12-11, Haiku 5.5 with thinking off, $0.0074 for the four):
+
+  | Question (eval case) | Candidates | Cost | Time |
+  |---|---|---|---|
+  | The flagship question (`combined-flagship`) | 10 | $0.0025 | 13.0 s |
+  | Cells within 5 km of a lit area in Weld County (`development-weld-5km`) | 5 | $0.0012 | 5.6 s |
+  | Land in the San Luis Valley that looks like the area around Cogentrix of Alamosa (`similarity-cogentrix-slv`) | 10 | $0.0029 | 13.4 s |
+  | Which cells have 50 MW of interconnection capacity? (`not-possible-interconnection`) | 0, with an explanation | $0.0007 | 5.1 s |
+
+- **Latency** (measured from Colorado, 2026-12-11):
+  - **Cold start:** 9.3 s to the first `/health` after the deploy, with no container running. That covers the container start, the imports and opening the store.
+  - **Warm:** 0.30–0.42 s for `/health`, 0.5 s for `/examples` (28 KB), and 1.1 s for `/cells.geojson` (814 KB). The server spans take 2–90 ms; the rest is the network.
+  - Logfire shows the deployed app's spans, and `GET /examples` makes no model call.
+- **CORS** isn't set yet: the browser origin is the Railway URL, which the Railway task creates. That task adds it.
+
 ## Tech Stack
 
 - **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies. uvicorn serves the app locally (`make dev`; dev group only, owner-approved 2026-12-11).

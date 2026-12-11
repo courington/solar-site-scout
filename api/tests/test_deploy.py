@@ -89,16 +89,16 @@ def test_the_modal_secret_takes_only_its_names_with_values() -> None:
             "SITESCOUT_MODEL=anthropic:claude-haiku-5-5",
         ]
     )
-    lines = modal_secret.secret_lines(dotenv)
-    assert [line.split("=")[0] for line in lines] == [
-        "ANTHROPIC_API_KEY",
-        "LOGFIRE_TOKEN",
-        "SUPABASE_URL",
-        "SUPABASE_SECRET_KEY",
-        "IP_HASH_SECRET",
-    ]
+    values = modal_secret.secret_values(dotenv + '\nexport LOGFIRE_TOKEN="quoted"')
+    assert values == {
+        "ANTHROPIC_API_KEY": "a",
+        "LOGFIRE_TOKEN": "quoted",
+        "SUPABASE_URL": "https://x.supabase.co",
+        "SUPABASE_SECRET_KEY": "s",
+        "IP_HASH_SECRET": "i",
+    }
     with pytest.raises(SystemExit, match="IP_HASH_SECRET"):
-        modal_secret.secret_lines(dotenv.replace("IP_HASH_SECRET=i", "IP_HASH_SECRET="))
+        modal_secret.secret_values(dotenv.replace("IP_HASH_SECRET=i", "IP_HASH_SECRET="))
 
 
 def test_the_modal_app_defines_the_web_endpoint() -> None:
