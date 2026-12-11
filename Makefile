@@ -44,9 +44,9 @@ evals: ## Live evals: MODEL=<pydantic-ai model id> [THINKING=<level>] [ARGS="--o
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
 		PYTHONPATH=.. uv run python -m evals.run --model "$(MODEL)" $(if $(THINKING),--thinking "$(THINKING)") $(ARGS)
 
-dev: ## Backend on :8000 against data/ (or SITESCOUT_DATA_DIR); reads .env. The frontend joins in a web task
+dev: ## Backend on :8000 against data/ (or SITESCOUT_DATA_DIR); reads .env; spend control only if Supabase is set
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
-		uv run uvicorn sitescout.api:serve --factory --reload --port 8000
+		uv run uvicorn sitescout.api:dev --factory --reload --port 8000 --no-access-log
 
 gate: ## Offline eval gate against origin/main, as CI runs it: [MODEL=<id>] [THINKING=<level>]
 	@base=$$(mktemp -d) && git fetch -q origin main && git archive origin/main api/sitescout evals | tar -x -C "$$base" && \

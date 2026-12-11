@@ -529,7 +529,7 @@ Other endpoints:
 - `GET /examples` → the example questions with their stored `ScoutResponse`s. No LLM call.
 - `GET /health` → store manifest and model id.
 
-Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retry-After` when rate-limited, 503 with `budget_exceeded` or `daily_cap_reached`, 502 when the model provider fails after one retry.
+Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad question, 429 with `Retry-After` when rate-limited, 503 with `budget_exceeded` or `daily_cap_reached`, 502 when the model provider fails after one retry.
 
 *Built in Task 19 (`api/sitescout/api.py`; the contract is frozen for the web tasks):*
 
@@ -537,14 +537,20 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 - **`ScoutResponse`:** `answer`, `steps`, `usage`, `data`, `cached` and `trace_id`, as in the example above. The API's own models live in `api.py`, not `models.py`. `models.py` is one of the eval gate's files, and these models don't change what the agent does. `test_api.py` checks a scripted run's keys against that JSON block, so a change to either shows up as a failing test.
   - `data` names each Major TOM dataset at its revision from `manifest.json`, with the nighttime-light years as first–last.
   - Each step also carries `error`: null, or the retry message the model got back.
-- **Errors:** a 502 or 503 body is an `ErrorResponse`.
-  - `error` is `budget_exceeded` or `provider_error`, with a `message`.
+- **Errors:** a 401, 429, 502 or 503 body is an `ErrorResponse`.
+  - `error` is `budget_exceeded` or `provider_error`, with a `message`; Task 20 adds the others (below).
   - For a budget stop it adds `reason` (`requests`, `tokens`, `cost` or `wall_time`) and the `steps` and `usage` so far.
   - A provider failure (Pydantic AI's `ModelAPIError`) is retried once. The second failure answers 502 without the provider's message, and the span records only the error's type.
 - **`/cells/{cell_id}`** returns `CellEvidence` with a GeoJSON `footprint` polygon. **`/cells.geojson`** is a FeatureCollection with `cell_id` in each feature's properties, built once and sent with a one-day `Cache-Control`.
 - **`/examples`** serves `examples.json` from the store directory, each response marked `cached: true`. `make examples` writes that file in Task 21. It holds cell ids and values, so it stays out of git (Open Question 3), and until it exists the list is empty.
 - **`/health`** returns `status`, the model id, the thinking level, `data` and the full manifest.
-- **Task 20** adds the rest of the statuses: 401, 429 and 503 `daily_cap_reached`.
+- **Task 20** adds the rest of the statuses (see Deployment and Spend Control for how they're decided):
+  - 401 `invalid_access_key`: the `X-Access-Key` header is malformed, unknown or expired. An unknown or expired key gets 401 rather than falling back to the visitor limit, so a mistyped key is noticed.
+  - 429 `rate_limited`, with `Retry-After` in seconds.
+  - 503 `daily_cap_reached`, with `Retry-After` until the next UTC midnight.
+  - 503 `limits_unavailable`: Supabase couldn't be reached, so live questions wait. The examples and cells still work.
+  - 502 `model_error`: Pydantic AI gave up on the model's output or tool calls after its retries. It's logged as `validator_failed`.
+  - The access key is read from the request inside the handler, never taken as an endpoint argument: Logfire records a FastAPI endpoint's arguments on the HTTP span.
 - **FastAPI is capped below 0.166.** 0.166 added lifespan dependencies, and Logfire 6.2's FastAPI patch fails on them at startup. `test_api.py` runs the lifespan, so lifting the cap is safe once that test passes.
 
 *Manual check (2026-12-11):* `make dev` against the full store, with Claude Haiku 5.5 and thinking off.
@@ -675,7 +681,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - **Logfire** traces every request: `logfire.instrument_fastapi()` for the HTTP span, `logfire.instrument_pydantic_ai()` for the agent run, model requests and tool calls, and a span per DuckDB query in `store`.
 - **Attributes on the agent span** (`scout run`, around Pydantic AI's `invoke_agent sitescout`, `chat <model>` and `execute_tool <tool>` spans): `model`, `thinking`, `question_length`, `requests`, `input_tokens`, `output_tokens`, `cost_usd` (left out when the model has no published price, never logged as 0), `cell_set_sizes` (JSON list, one per tool call that returned cells), `validator_retries`, `budget_exceeded` and, on a stop, `budget_reason`. Each store query is a `duckdb query` span with its SQL and row count; parameters stay out. Spans go to Logfire only when a write token is present: `LOGFIRE_TOKEN`, or the project credential `logfire-cli init` saves in `.logfire/` at the repo root (git-ignored; `LOGFIRE_CREDENTIALS_DIR` overrides the location). `observability.configure(console=True)` prints them locally. Until the API lands, `uv run python -m sitescout.ask "<question>"` (from `api/`) runs one traced question against `SITESCOUT_MODEL`.
 - **Eval runs are traced too,** tagged `eval` with the case id, so a failing case links to its trace.
-- **No secrets in spans.** Access keys are hashed before they're logged, and provider keys never appear. Logfire's default scrubbing stays on. Questions are stored in full, and the demo page says so.
+- **No secrets in spans.** Access keys are hashed before they're logged, and provider keys never appear. Logfire's default scrubbing stays on, with extra patterns for the caller's address (`net.peer.ip`, client address, `X-Forwarded-For`) and access keys (`observability.SCRUB_PATTERNS`). Questions are stored in full, and the demo page says so.
 - Every `ScoutResponse` carries a `trace_id`, shown as a small link in the UI when the access key belongs to the owner.
 
 ## Deployment and Spend Control
@@ -688,7 +694,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   3. **Access keys:** keys raise the limit to 50 an hour. Keys are random tokens stored hashed in Supabase with a label and an optional expiry.
   4. **Daily cap:** live questions stop at `DAILY_SPEND_CAP_USD` (default $3) of model spend per UTC day, across all users; after that the page offers the examples only. Key holders get their own separate cap.
   5. **Per-query hard caps** from Model and Cost.
-- **Usage table** (Supabase Postgres; the backend writes with the secret key, and no browser access):
+- **Usage table** (Supabase Postgres; the backend writes with the secret key, and no browser access). Task 20's migration, `supabase/migrations/20261211180000_scout_runs.sql`, creates these (with `access_keys` first, for the foreign key), their indexes, and the `scout_spent_since` function the daily cap sums with:
 
   ```sql
   create table public.scout_runs (
@@ -716,6 +722,37 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   ```
 
   The daily cap and per-IP limit are sums and counts over `scout_runs`. A Modal Dict is the alternative if Supabase is dropped (Decision 6).
+
+*Built in Task 20 (`api/sitescout/limits.py`):*
+
+- **Order of checks** before a live question runs: the access key, then the daily cap, then the hourly limit. A refused question isn't run or logged. Every run that starts is logged to `scout_runs`, whatever its status.
+- **Hashing:**
+  - `ip_hash` is an HMAC-SHA256 of the caller's address under `IP_HASH_SECRET`. A plain hash of an IPv4 address can be reversed by trying all 2³² of them.
+  - An IPv6 address counts by its /64, which one household or phone holds, so rotating within it doesn't reset the limit.
+  - `key_hash` is a SHA-256 of the key. Keys are `ssk_` and 32 random bytes, so they need no salt.
+  - Raw addresses and keys never reach the database, a span or a log.
+- **The hour** is a rolling window: runs from the last 60 minutes, without a key from that IP, or with that key. `Retry-After` is the time until the run that frees a slot is an hour old.
+- **The daily cap pools:** visitors without a key share one pool, and key holders share another. Each gets `DAILY_SPEND_CAP_USD` per UTC day (default $3). *Proposed in Task 20: the spec said key holders get "their own separate cap" without an amount.*
+- **Costs counted:**
+  - A finished run counts its reported cost.
+  - A finished run with no published price counts the per-query cap (`MAX_COST_USD`).
+  - A provider or model failure carries no usage and counts 0. The day's total can be low by at most the per-query cap for each such run.
+  - Concurrent questions can each pass the check before either is logged. The cap can be overshot by about one per-query cap per question in flight.
+- **Failures:**
+  - If Supabase can't be reached before a run, live questions get 503 `limits_unavailable`: spend control fails closed.
+  - If the log write fails after a run, the answer is still returned, and the error is traced: that run's spend isn't counted.
+- **The client address:** `Limits.forwarded_hops` says how many proxies in front of the app append to `X-Forwarded-For`. With n, the address is the nth entry from the right; entries further left come from the caller and can be forged. With 0 (the default), it's the socket's address. Task 21 sets it for Modal.
+- **Startup:**
+  - `serve()`, the deployed app, refuses to start without `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `IP_HASH_SECRET`.
+  - `dev()`, which `make dev` runs, turns spend control off with a warning when they're missing. `make dev` also turns off uvicorn's access log, which prints addresses.
+- **Supabase's REST API** is called through httpx, with the secret key on the `apikey` header only. As a Bearer token, Supabase rejects a secret key as an invalid JWT.
+- **The migration:**
+  - Row level security is on with no policies, and table privileges are revoked from `anon` and `authenticated`.
+  - Execute on `scout_spent_since` is revoked from them too; Supabase makes new functions executable by everyone by default.
+  - To revoke an access key, set its `expires_at`.
+  - It was checked in Supabase's Postgres 17 image: data, the status check, the per-pool sums, permission denied for `anon` and `authenticated`, and the hourly query using its index.
+  - It hasn't been applied to the real project.
+- **Access keys** are minted with `cd api && uv run python -m scripts.new_access_key --label <who> [--days N]`. It stores the hash and prints the key once.
 
 ## Tech Stack
 
@@ -745,7 +782,7 @@ Deploy:         make deploy                 (modal deploy; Railway deploys the f
 Lint:           cd api && uv run ruff check · cd web && npm run lint
 ```
 
-Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
+Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` (keys the IP hash), `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
 
 ## Project Structure
 
@@ -768,6 +805,7 @@ api/
     cells.py, dem.py, viirs.py, s2.py, siglip.py, build.py
   scripts/
     probe_major_tom.py     → Task 1's probe (one-off scripts live here, apart from the agent's tools.py)
+    new_access_key.py      → mints an access key: stores its hash, prints the key once
   deploy/
     modal_app.py           → Modal app, Volume and secret wiring
   tests/

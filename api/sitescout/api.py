@@ -2,28 +2,33 @@
 
 create_app() builds the app over one store, opened once. Tests pass the fixture store and a FunctionModel; in
 production the model comes from SITESCOUT_MODEL and its thinking level from SITESCOUT_THINKING. Only /scout
-calls the model. Rate limits, access keys and the daily spend cap (401, 429, 503 daily_cap_reached) arrive with
-limits.py in Task 20.
+calls the model, and only after limits.py admits the question (401, 429, 503 daily_cap_reached); each run is then
+logged to scout_runs.
 
-`make dev` serves serve() with uvicorn's factory mode: serve() configures Logfire and opens the store at
-SITESCOUT_DATA_DIR, or the repo's data/.
+serve() is the deployed app: it configures Logfire, opens the store at SITESCOUT_DATA_DIR or the repo's data/, and
+refuses to start without spend control. dev() is what `make dev` runs: the same, with spend control only when
+Supabase is configured.
 """
 
 import json
 import os
+import time
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
 import logfire
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from opentelemetry import trace
 from pydantic import BaseModel, Field
-from pydantic_ai.exceptions import ModelAPIError
+from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior
 from pydantic_ai.models import Model
 
 from sitescout.agent import BudgetExceeded, model_id, run_scout
 from sitescout.geo import polygon_from_wkb
+from sitescout.limits import LimitError, Limits, RunStatus, limits_from_env
 from sitescout.models import CellEvidence, SiteScoutAnswer, Step, Usage
 from sitescout.store import Store
 from sitescout.tools import evidence
@@ -69,9 +74,17 @@ class CellResponse(CellEvidence):
 
 
 class ErrorResponse(BaseModel):
-    """The body of a 502 or 503: what stopped the run, and what it had done by then."""
+    """The body of a 401, 429, 502 or 503: why there's no answer, and for a run that stopped, what it had done."""
 
-    error: Literal["budget_exceeded", "provider_error"]
+    error: Literal[
+        "budget_exceeded",  # 503: the run hit a per-query cap
+        "provider_error",  # 502: the model provider failed twice
+        "model_error",  # 502: the model's output or tool calls failed Pydantic AI's retries
+        "invalid_access_key",  # 401: malformed, unknown or expired
+        "rate_limited",  # 429, with Retry-After
+        "daily_cap_reached",  # 503, with Retry-After (the next UTC midnight)
+        "limits_unavailable",  # 503: the usage store couldn't be reached, so live questions wait
+    ]
     reason: str | None = None  # for budget_exceeded: requests, tokens, cost or wall_time
     message: str
     steps: list[Step] = []
@@ -81,6 +94,23 @@ class ErrorResponse(BaseModel):
 class Example(BaseModel):
     question: str
     response: ScoutResponse
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What scout_runs records about a run: its status, and its usage when the run got far enough to have one."""
+
+    status: RunStatus
+    usage: Usage | None = None
+
+
+def error(status: int, body: ErrorResponse) -> JSONResponse:
+    return JSONResponse(status_code=status, content=body.model_dump(mode="json"))
+
+
+def current_trace_id() -> str | None:
+    context = trace.get_current_span().get_span_context()
+    return format(context.trace_id, "032x") if context.is_valid else None
 
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -123,6 +153,7 @@ def create_app(
     data_dir: Path = DATA_DIR,
     model: Model | str | None = None,
     thinking: str | None = None,
+    limits: Limits | None = None,
 ) -> FastAPI:
     store = store or Store(data_dir)
     manifest = json.loads((store.data_dir / "manifest.json").read_text())
@@ -139,13 +170,39 @@ def create_app(
     @app.post(
         "/scout",
         response_model=ScoutResponse,
-        responses={502: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+        responses={status: {"model": ErrorResponse} for status in (401, 429, 502, 503)},
     )
-    async def scout(request: ScoutRequest) -> ScoutResponse | JSONResponse:
-        """Answer one question with ranked candidate cells."""
+    async def scout(body: ScoutRequest, request: Request) -> ScoutResponse | JSONResponse:
+        """Answer one question with ranked candidate cells. Rate-limited; an X-Access-Key header raises the limit."""
+        # The key is read from the request, not taken as an argument: endpoint arguments are recorded on the span
+        admission = None
+        if limits is not None:
+            try:
+                admission = await limits.admit(request)
+            except LimitError as e:
+                headers = {"Retry-After": str(e.retry_after)} if e.retry_after else None
+                content = ErrorResponse(error=e.error, message=e.message).model_dump(mode="json")
+                return JSONResponse(status_code=e.status, content=content, headers=headers)
+
+        started = time.monotonic()
+        response, outcome = await answer(body.question)
+        if admission is not None:
+            await limits.record(
+                admission,
+                body.question,
+                model=outcome.usage.model if outcome.usage else (model_name() or "unknown"),
+                cost_usd=outcome.usage.cost_usd if outcome.usage else None,
+                latency_ms=outcome.usage.latency_ms if outcome.usage else round((time.monotonic() - started) * 1000),
+                status=outcome.status,
+                trace_id=current_trace_id(),
+            )
+        return response
+
+    async def answer(question: str) -> tuple[ScoutResponse | JSONResponse, Outcome]:
+        """Run the agent, retrying one provider failure; the response, and what to log about the run."""
         for attempt in range(1, PROVIDER_ATTEMPTS + 1):
             try:
-                run = await run_scout(request.question, store, model=model, thinking=thinking)
+                run = await run_scout(question, store, model=model, thinking=thinking)
                 break
             except BudgetExceeded as e:
                 body = ErrorResponse(
@@ -155,7 +212,7 @@ def create_app(
                     steps=e.steps,
                     usage=e.usage,
                 )
-                return JSONResponse(status_code=503, content=body.model_dump(mode="json"))
+                return error(503, body), Outcome("budget_exceeded", e.usage)
             except ModelAPIError as e:
                 # The provider's message stays out of the response; the span keeps its type
                 logfire.warn("model provider failed", attempt=attempt, error_type=type(e).__name__)
@@ -164,8 +221,19 @@ def create_app(
                         error="provider_error",
                         message="The model provider failed twice in a row. Try again shortly, or open an example.",
                     )
-                    return JSONResponse(status_code=502, content=body.model_dump(mode="json"))
-        return ScoutResponse(answer=run.answer, steps=run.steps, usage=run.usage, data=sources, trace_id=run.trace_id)
+                    return error(502, body), Outcome("provider_error")
+            except UnexpectedModelBehavior as e:
+                # Pydantic AI gave up on the model's output or tool calls after its retries
+                logfire.warn("model output not accepted", error_type=type(e).__name__)
+                body = ErrorResponse(
+                    error="model_error",
+                    message="The model didn't produce an answer that passed its checks. Try rewording the question.",
+                )
+                return error(502, body), Outcome("validator_failed")
+        response = ScoutResponse(
+            answer=run.answer, steps=run.steps, usage=run.usage, data=sources, trace_id=run.trace_id
+        )
+        return response, Outcome("ok", run.usage)
 
     @app.get("/cells.geojson")
     async def cells_geojson() -> JSONResponse:
@@ -210,8 +278,18 @@ def create_app(
 
 
 def serve() -> FastAPI:
-    """The app as deployed and as make dev runs it: traced to Logfire, over SITESCOUT_DATA_DIR or data/."""
+    """The deployed app: traced to Logfire, over SITESCOUT_DATA_DIR or data/, with spend control required."""
+    return _configured(limits_required=True)
+
+
+def dev() -> FastAPI:
+    """make dev's app: as serve(), but without spend control when Supabase isn't configured."""
+    return _configured(limits_required=False)
+
+
+def _configured(limits_required: bool) -> FastAPI:
     from sitescout.observability import configure
 
     configure()
-    return create_app(data_dir=Path(os.environ.get("SITESCOUT_DATA_DIR") or DATA_DIR))
+    data_dir = Path(os.environ.get("SITESCOUT_DATA_DIR") or DATA_DIR)
+    return create_app(data_dir=data_dir, limits=limits_from_env(required=limits_required))
