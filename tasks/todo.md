@@ -401,12 +401,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** The Pydantic AI output validator in the spec. It checks ids came from this run, re-reads evidence from DuckDB, checks constraints from `interpretation`, matches numbers in `reasoning` to evidence, and requires the caveat. The first failure raises `ModelRetry`; the second trims the failing candidates and adds a caveat.
 
 **Acceptance criteria:**
-- [ ] Each of the five failure kinds triggers `ModelRetry` with a specific reason
-- [ ] A second failure returns the trimmed answer with an explaining caveat, marked in the trace
-- [ ] A correct answer passes untouched
+- [x] Each of the five failure kinds triggers `ModelRetry` with a specific reason
+  - Kinds: unknown_id, evidence (including a changed score), constraint, reasoning (numbers and dates), caveat.
+- [x] A second failure returns the trimmed answer with an explaining caveat, marked in the trace
+- [x] A correct answer passes untouched
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_validator.py`
+- [x] Tests pass: `cd api && uv run pytest tests/test_validator.py`
 
 **Dependencies:** Task 15
 

@@ -36,6 +36,7 @@ from sitescout.models import (
 )
 from sitescout.store import Store
 from sitescout.tools import ScoutDeps, scout_tools
+from sitescout.validator import validate_output
 
 SYSTEM_PROMPT = f"""\
 You are sitescout. You do first-pass desk screening for utility-scale solar in Colorado: you turn a plain-English \
@@ -75,7 +76,11 @@ never "suitable" without "candidate".
 - A find_similar search finds land that looks like the area around the reference, not land with solar panels.
 
 Answer
-- interpretation: the area, each limit applied as a short constraint, and what wasn't evaluated.
+- interpretation: the area; each limit applied as one constraint written as field, operator and number, the way \
+the tools' applied text reads (for example "slope_p90_deg <= 5.0", "dev_distance_km <= 10.0"); and what wasn't \
+evaluated.
+- Each answer is checked against the tools' results and the store. If it comes back with reasons, fix exactly \
+those and answer again.
 - caveats must include this sentence exactly: "{SCREENING_CAVEAT}"
 """
 
@@ -132,7 +137,10 @@ scout_agent = Agent(
     toolsets=[StepRecorder(scout_tools)],
     instructions=SYSTEM_PROMPT,
     name="sitescout",
+    # The validator's one retry, plus one for an answer that doesn't fit the schema (SPEC.md, output validator)
+    retries={"output": 2},
 )
+scout_agent.output_validator(validate_output)
 
 
 def usage_limits() -> UsageLimits:
@@ -226,6 +234,8 @@ async def run_scout(
                 "cell_set_sizes", json.dumps([s.result_count for s in deps.steps if s.result_count is not None])
             )
             span.set_attribute("validator_retries", deps.validator_retries)
+            if deps.validator_trimmed:
+                span.set_attribute("validator_trimmed", json.dumps(deps.validator_trimmed))
             span.set_attribute("budget_exceeded", reason is not None)
             if reason is not None:
                 span.set_attribute("budget_reason", reason)
