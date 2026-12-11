@@ -275,6 +275,17 @@ class Store:
         )
         return {r[0]: dict(zip(EVIDENCE_FIELDS, r, strict=True)) for r in rows}
 
+    def footprints(self, cell_ids: Sequence[str] | None = None) -> dict[str, bytes]:
+        """Each cell's footprint as WKB, by cell_id: the given cells (unknown ids left out) or every cell."""
+        if cell_ids is None:
+            rows = self._query("select cell_id, footprint from cells order by cell_id")
+        else:
+            rows = self._query(
+                "select cell_id, footprint from cells where cell_id in (select unnest(?)) order by cell_id",
+                (list(cell_ids),),
+            )
+        return {r[0]: bytes(r[1]) for r in rows}
+
     def cells_within(
         self, cell_ids: Sequence[str], max_values: dict[str, float], min_values: dict[str, float]
     ) -> list[str]:

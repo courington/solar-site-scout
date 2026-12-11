@@ -515,7 +515,8 @@ Response (`ScoutResponse`, abridged):
   ],
   "usage": { "model": "<model id>", "requests": 6, "input_tokens": 9800, "output_tokens": 900, "cost_usd": 0.006, "latency_ms": 6400 },
   "data": { "dem": "Core-DEM@<revision>", "viirs_years": "2016–2023", "s2l2a": "Core-S2L2A@<revision>", "siglip": "Core-S2RGB-SigLIP@<revision>" },
-  "cached": false
+  "cached": false,
+  "trace_id": "<32 hex characters>"
 }
 ```
 
@@ -529,6 +530,21 @@ Other endpoints:
 - `GET /health` → store manifest and model id.
 
 Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retry-After` when rate-limited, 503 with `budget_exceeded` or `daily_cap_reached`, 502 when the model provider fails after one retry.
+
+*Built in Task 19 (`api/sitescout/api.py`; the contract is frozen for the web tasks):*
+
+- **The app:** `create_app(store, model, thinking)` opens the store once and builds the app. Tests pass the fixture store and a scripted model; otherwise the model and thinking level come from `SITESCOUT_MODEL` and `SITESCOUT_THINKING`. There's no module-level app, so serve it in factory mode (`sitescout.api:create_app --factory`). `logfire.instrument_fastapi` adds the HTTP span.
+- **`ScoutResponse`:** `answer`, `steps`, `usage`, `data`, `cached` and `trace_id`, as in the example above. The API's own models live in `api.py`, not `models.py`. `models.py` is one of the eval gate's files, and these models don't change what the agent does. `test_api.py` checks a scripted run's keys against that JSON block, so a change to either shows up as a failing test.
+  - `data` names each Major TOM dataset at its revision from `manifest.json`, with the nighttime-light years as first–last.
+  - Each step also carries `error`: null, or the retry message the model got back.
+- **Errors:** a 502 or 503 body is an `ErrorResponse`.
+  - `error` is `budget_exceeded` or `provider_error`, with a `message`.
+  - For a budget stop it adds `reason` (`requests`, `tokens`, `cost` or `wall_time`) and the `steps` and `usage` so far.
+  - A provider failure (Pydantic AI's `ModelAPIError`) is retried once. The second failure answers 502 without the provider's message, and the span records only the error's type.
+- **`/cells/{cell_id}`** returns `CellEvidence` with a GeoJSON `footprint` polygon. **`/cells.geojson`** is a FeatureCollection with `cell_id` in each feature's properties, built once and sent with a one-day `Cache-Control`.
+- **`/examples`** serves `examples.json` from the store directory, each response marked `cached: true`. `make examples` writes that file in Task 21. It holds cell ids and values, so it stays out of git (Open Question 3), and until it exists the list is empty.
+- **`/health`** returns `status`, the model id, the thinking level, `data` and the full manifest.
+- **Task 20** adds the rest of the statuses: 401, 429 and 503 `daily_cap_reached`.
 
 ## Frontend Behavior
 

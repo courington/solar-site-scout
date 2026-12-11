@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from sitescout.geo import bbox_contains, bboxes_intersect, haversine_km, point_in_multipolygon, point_in_polygon
+from sitescout.geo import (
+    bbox_contains,
+    bboxes_intersect,
+    haversine_km,
+    point_in_multipolygon,
+    point_in_polygon,
+    polygon_from_wkb,
+)
 
 DENVER = (39.7392, -104.9903)  # city-center coordinates (lat, lon)
 COLORADO_SPRINGS = (38.8339, -104.8214)
@@ -108,3 +115,16 @@ def test_nearest_km_with_no_targets_is_nan() -> None:
 
     d = nearest_km(np.array([39.0]), np.array([-104.0]), np.array([]), np.array([]))
     assert np.isnan(d[0])
+
+
+def test_polygon_from_wkb_reads_both_byte_orders() -> None:
+    import struct
+
+    from extract.cells import polygon_wkb
+
+    ring = [(-104.0, 39.0), (-103.9, 39.0), (-103.9, 39.1), (-104.0, 39.1)]
+    assert polygon_from_wkb(polygon_wkb(ring)) == [[*ring, ring[0]]]
+    big = struct.pack(">BIII", 0, 3, 1, 5) + b"".join(struct.pack(">dd", x, y) for x, y in [*ring, ring[0]])
+    assert polygon_from_wkb(big) == [[*ring, ring[0]]]
+    with pytest.raises(ValueError, match="type 1"):
+        polygon_from_wkb(struct.pack("<BIdd", 1, 1, 0.0, 0.0))

@@ -4,6 +4,7 @@ Conventions: points are given as separate lat/lon arguments; bounding boxes are
 (min_lon, min_lat, max_lon, max_lat); polygon rings are sequences of (lon, lat), as in GeoJSON.
 """
 
+import struct
 from collections.abc import Sequence
 from typing import overload
 
@@ -15,6 +16,23 @@ EARTH_RADIUS_KM = 6371.0088
 BBoxTuple = tuple[float, float, float, float]
 Ring = Sequence[tuple[float, float]]
 Polygon = Sequence[Ring]  # exterior ring first, then holes
+
+
+def polygon_from_wkb(wkb: bytes) -> list[list[tuple[float, float]]]:
+    """The rings of a WKB polygon (type 3, either byte order), each a list of (lon, lat)."""
+    b = bytes(wkb)
+    order = "<" if b[0] == 1 else ">"
+    kind, n_rings = struct.unpack_from(order + "II", b, 1)
+    if kind != 3:
+        raise ValueError(f"expected a WKB polygon (type 3), got type {kind}")
+    rings, offset = [], 9
+    for _ in range(n_rings):
+        (n,) = struct.unpack_from(order + "I", b, offset)
+        offset += 4
+        flat = struct.unpack_from(order + "d" * (2 * n), b, offset)
+        offset += 16 * n
+        rings.append([(flat[i], flat[i + 1]) for i in range(0, 2 * n, 2)])
+    return rings
 
 
 @overload
