@@ -468,7 +468,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 ## Checkpoint 5: Agent earns exposure
 - [x] ≥ 22 of 24 on the chosen model, results committed (subject to the Open Question 3 decision on per-cell values): 24 of 24, scores only
 - [x] Median cost ≤ $0.01, p95 latency ≤ 20 s: $0.0018 and 14.1 s
-- [ ] Owner confirms the default model (Decision 7)
+- [x] Owner confirms the default model (Decision 7): Claude Haiku 5.5 with thinking off (2026-12-11)
 
 ---
 

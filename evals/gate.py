@@ -25,7 +25,7 @@ from evals.run import RESULTS_DIR, code_hash, file_stem
 
 MIN_PASSED = 22  # SPEC.md, Evals: the pass bar (owner-set; ask before changing)
 MAX_DROP = 2  # SPEC.md, Evals: at most 2 cases below main's latest result
-# SPEC.md, Model and Cost: the proposed default (Decision 7, owner to confirm at Checkpoint 5)
+# SPEC.md, Model and Cost: the default model (Decision 7, confirmed by the owner 2026-12-11)
 DEFAULT_MODEL = "anthropic:claude-haiku-5-5"
 DEFAULT_THINKING = "off"
 
