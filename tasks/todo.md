@@ -485,7 +485,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Verification:**
 - [x] Tests pass: `cd api && uv run pytest tests/test_api.py`
-- [ ] Manual check: `make dev` and one live question with a local key
+- [x] Manual check: `make dev` and one live question with a local key (2026-12-11; recorded in SPEC.md, API Contract)
 
 **Dependencies:** Checkpoint 5
 

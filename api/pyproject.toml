@@ -7,7 +7,7 @@ requires-python = ">=3.12,<3.13"
 # all from SPEC.md's Tech Stack.
 dependencies = [
     "duckdb>=2.0",
-    "fastapi>=0.167.0",
+    "fastapi>=0.165,<0.166",  # 0.166 added lifespan dependencies, which logfire 6.2's FastAPI patch breaks on
     "httpx>=0.29.0",
     "logfire[fastapi]>=6.2",
     "numpy>=2.2",
@@ -21,6 +21,7 @@ dev = [
     "pydantic-evals>=2.80",
     "pytest>=8.4",
     "ruff>=0.14",
+    "uvicorn>=0.56.0",
 ]
 # One-time extraction and the Task 1 probe. None of these ship to the runtime image.
 extract = [

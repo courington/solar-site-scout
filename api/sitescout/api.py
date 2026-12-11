@@ -5,7 +5,8 @@ production the model comes from SITESCOUT_MODEL and its thinking level from SITE
 calls the model. Rate limits, access keys and the daily spend cap (401, 429, 503 daily_cap_reached) arrive with
 limits.py in Task 20.
 
-Serve it locally with an ASGI server's factory mode, for example `sitescout.api:create_app --factory`.
+`make dev` serves serve() with uvicorn's factory mode: serve() configures Logfire and opens the store at
+SITESCOUT_DATA_DIR, or the repo's data/.
 """
 
 import json
@@ -206,3 +207,11 @@ def create_app(
         return {"status": "ok", "model": model_name(), "thinking": level, "data": sources, "manifest": manifest}
 
     return app
+
+
+def serve() -> FastAPI:
+    """The app as deployed and as make dev runs it: traced to Logfire, over SITESCOUT_DATA_DIR or data/."""
+    from sitescout.observability import configure
+
+    configure()
+    return create_app(data_dir=Path(os.environ.get("SITESCOUT_DATA_DIR") or DATA_DIR))

@@ -80,6 +80,12 @@ def test_health_reports_the_model_and_manifest() -> None:
     assert body["manifest"] == json.loads((STORE_DIR / "manifest.json").read_text())
 
 
+def test_the_app_starts_with_its_lifespan() -> None:
+    # Entering the client runs startup, as a server does; logfire's FastAPI patch once broke there
+    with TestClient(create_app(store=Store(STORE_DIR), model=FunctionModel(no_model))) as c:
+        assert c.get("/health").status_code == 200
+
+
 # ---------------------------------------------------------------- examples
 
 

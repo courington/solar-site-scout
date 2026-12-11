@@ -533,7 +533,7 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 
 *Built in Task 19 (`api/sitescout/api.py`; the contract is frozen for the web tasks):*
 
-- **The app:** `create_app(store, model, thinking)` opens the store once and builds the app. Tests pass the fixture store and a scripted model; otherwise the model and thinking level come from `SITESCOUT_MODEL` and `SITESCOUT_THINKING`. There's no module-level app, so serve it in factory mode (`sitescout.api:create_app --factory`). `logfire.instrument_fastapi` adds the HTTP span.
+- **The app:** `create_app(store, model, thinking)` opens the store once and builds the app. Tests pass the fixture store and a scripted model; otherwise the model and thinking level come from `SITESCOUT_MODEL` and `SITESCOUT_THINKING`. There's no module-level app. `serve()` is the factory a server runs (`make dev` uses uvicorn's factory mode): it configures Logfire and opens the store at `SITESCOUT_DATA_DIR`, or the repo's `data/`. `logfire.instrument_fastapi` adds the HTTP span.
 - **`ScoutResponse`:** `answer`, `steps`, `usage`, `data`, `cached` and `trace_id`, as in the example above. The API's own models live in `api.py`, not `models.py`. `models.py` is one of the eval gate's files, and these models don't change what the agent does. `test_api.py` checks a scripted run's keys against that JSON block, so a change to either shows up as a failing test.
   - `data` names each Major TOM dataset at its revision from `manifest.json`, with the nighttime-light years as first–last.
   - Each step also carries `error`: null, or the retry message the model got back.
@@ -545,6 +545,12 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 - **`/examples`** serves `examples.json` from the store directory, each response marked `cached: true`. `make examples` writes that file in Task 21. It holds cell ids and values, so it stays out of git (Open Question 3), and until it exists the list is empty.
 - **`/health`** returns `status`, the model id, the thinking level, `data` and the full manifest.
 - **Task 20** adds the rest of the statuses: 401, 429 and 503 `daily_cap_reached`.
+- **FastAPI is capped below 0.166.** 0.166 added lifespan dependencies, and Logfire 6.2's FastAPI patch fails on them at startup. `test_api.py` runs the lifespan, so lifting the cap is safe once that test passes.
+
+*Manual check (2026-12-11):* `make dev` against the full store, with Claude Haiku 5.5 and thinking off.
+- `/health`, `/cells.geojson` (2,676 footprints), `/examples` (empty), a 404 and a 422 all answered as specified.
+- One live question, "Flat, unforested land within 15 km of a lit area in Weld County", answered 200 in 11.3 s for $0.0026: 6 requests, 6 tool steps, no retries, 10 Weld candidates and 4 caveats.
+- In Logfire, `POST /scout` is the root span of the trace whose id the response returned, with the tool calls and model requests under it.
 
 ## Frontend Behavior
 
@@ -713,7 +719,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 
 ## Tech Stack
 
-- **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies.
+- **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies. uvicorn serves the app locally (`make dev`; dev group only, owner-approved 2026-12-11).
 - **Extraction (`api/extract/`, a separate `extract` dependency group):** **huggingface_hub** and fsspec for range reads of Parquet, **rasterio** to read the GeoTIFF bytes, numpy. None of these ship to the runtime image.
 - **Frontend (`web/`):** Vue 3, TypeScript, Pinia, mapbox-gl, Vite.
 - **Database:** Supabase Postgres for `scout_runs` and `access_keys` only. Cell data never goes in Postgres.
@@ -739,7 +745,7 @@ Deploy:         make deploy                 (modal deploy; Railway deploys the f
 Lint:           cd api && uv run ruff check · cd web && npm run lint
 ```
 
-Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
+Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
 
 ## Project Structure
 
