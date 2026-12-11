@@ -447,12 +447,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Check each provider's current small models, run the suite on each candidate (**ask first**; the total cost is estimated before running), record prices with the date, and propose the default (Decision 7). Add `evals.yml`: path-filtered PRs and every push to `main`, checking the committed results file offline and failing below 22 of 24 or more than 2 cases below `main`'s result. Record the token split from Logfire. *Changed 2026-12-11 (owner): no provider key or store in GitHub, so live runs stay local and CI gates their committed results (SPEC.md, Evals, CI).*
 
 **Acceptance criteria:**
-- [ ] At least three candidates scored; the comparison table and prices (with date) are in the spec
-- [ ] The gate passes on the branch with a fresh results file for the chosen model, and is shown failing on a stale or missing one
-- [ ] Success criteria 4 and 5 met, or the gap reported to the owner
+- [x] ~~At least three candidates scored~~ Haiku 5.5 scored at three thinking levels; the comparison and prices (with date) are in the spec. *Changed 2026-12-11 (owner): Claude only, so as not to fund the Gemini and OpenAI platforms for a personal project.*
+- [x] The gate passes on the branch with a fresh results file for the chosen model, and is shown failing on a stale or missing one (PR 22: failed on `ec10e0d` with no results file, passed on `2b8a8fd` at 24 of 24)
+- [x] Success criteria 4 and 5 met: 24 of 24, committed and gated; median $0.0018 a question, p95 14.1 s (round 7)
 
 **Verification:**
-- [ ] Live: `make evals MODEL=<id>` per candidate
+- [x] Live: `make evals MODEL=anthropic:claude-haiku-5-5` at default, low and off thinking (Evals, Task 18 rounds 1–7)
 - [ ] Manual check: Manual check 2 (flagship question) recorded
 
 **Dependencies:** Task 17
@@ -466,8 +466,8 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Medium
 
 ## Checkpoint 5: Agent earns exposure
-- [ ] ≥ 22 of 24 on the chosen model, results committed (subject to the Open Question 3 decision on per-cell values)
-- [ ] Median cost ≤ $0.01, p95 latency ≤ 20 s
+- [x] ≥ 22 of 24 on the chosen model, results committed (subject to the Open Question 3 decision on per-cell values): 24 of 24, scores only
+- [x] Median cost ≤ $0.01, p95 latency ≤ 20 s: $0.0018 and 14.1 s
 - [ ] Owner confirms the default model (Decision 7)
 
 ---

@@ -439,7 +439,7 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 
 ## Model and Cost
 
-- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
+- **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date. *Changed 2026-12-11 (owner): only Claude models are compared. sitescout is a personal project, and running the suite on Gemini and OpenAI would mean funding those platforms; the comparison is Haiku 5.5 at three thinking levels instead (Evals, Task 18 rounds). Comparing other providers is deferred (Out of Scope).*
 - **Prices (read 2026-12-11 from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing), USD per million tokens):**
 
   | Model | Input | Cache write (5 min) | Cache read | Output |
@@ -447,8 +447,8 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
   | Claude Haiku 5.5 (prompts up to 100K tokens) | $0.10 | $0.125 | $0.01 | $0.50 |
   | Claude Sonnet 5.5 (for reference, not scored) | $2.00 | $2.50 | $0.10 | $10.00 |
 
-  A Haiku 5.5 prompt over 100K tokens costs five times as much; the 80,000-token cap keeps every sitescout request under that line. Gemini and OpenAI prices aren't recorded: those candidates haven't been run (their keys aren't set).
-- **Proposed default (Task 18, for the owner at Checkpoint 5):** Claude Haiku 5.5 with thinking `off` (`SITESCOUT_MODEL=anthropic:claude-haiku-5-5`, `SITESCOUT_THINKING=off`). It is the only candidate scored so far: 21–22 of 24 across four full runs at its last prompt, at $0.0013–0.0019 a question and p95 latency of 11–14 s, against $0.01 and 20 s targets. Thinking off beat the default (medium) by 2 cases and 4–10 s of p95 in the same round, and low thinking scored worst. Not yet compared: a Gemini Flash and an OpenAI mini model (the acceptance criterion asks for three candidates).
+  A Haiku 5.5 prompt over 100K tokens costs five times as much; the 80,000-token cap keeps every sitescout request under that line. Gemini and OpenAI prices aren't recorded, since those models aren't run.
+- **Proposed default (Task 18, for the owner at Checkpoint 5):** Claude Haiku 5.5 with thinking `off` (`SITESCOUT_MODEL=anthropic:claude-haiku-5-5`, `SITESCOUT_THINKING=off`). With the validator's wording and out-of-state checks it scored 24 of 24 (round 7), at a median of $0.0018 a question (at most $0.0031) and p95 latency of 14.1 s, against $0.01 and 20 s targets. Before those checks it scored 21–22 of 24 across five full runs. Thinking off beat the default (medium) by 2 cases and 4–10 s of p95 in the same round, and low thinking scored worst.
 - **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison. So is its thinking level (`SITESCOUT_THINKING`: `off`, `minimal`, `low`, `medium` or `high`, passed as Pydantic AI's provider-neutral `thinking` setting; unset keeps the model's default). Haiku 5.5 thinks at medium effort by default, which costs time on every request, so Task 18 scores each candidate at more than one level.
 - **Prompt caching** is on for every run (Pydantic AI's provider-neutral `cache` setting): every request resends the instructions, the tool schemas and the history so far, and cache reads cost about a tenth of fresh input. Pydantic AI counts cached tokens in `total_tokens`, so caching lowers cost and time to first token but not the token count the cap sees.
 - **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
@@ -927,6 +927,7 @@ These go in the README and, in short form, in the UI caveat.
 - **Imperial units toggle.**
 - **An LLM judge for reasoning quality** in the evals.
 - **Live evals in CI:** run the suite in GitHub Actions behind a protected environment (the owner approves each run) with a dedicated, spend-capped provider key, once the store has a source the job may read. V1 gates committed results instead (Evals, CI).
+- **Comparing other providers' models:** a Gemini Flash and an OpenAI mini model through the same `make evals MODEL=<id>`. Deferred by the owner (2026-12-11) to avoid funding those platforms for a personal project.
 - **One consistent nighttime-light year:** EOG's annual VNL 2024 for every cell, instead of Major TOM's per-cell years. Deferred because it adds a dataset and a registration step (Checkpoint 1).
 
 ## Future
@@ -947,7 +948,7 @@ These go in the README and, in short form, in the UI caveat.
 4. **Vector search:** a numpy matrix in memory (about 25,000 × the embedding dimension, under 150 MB as float32) over DuckDB `vss`. *Default proposed; simpler, and fast enough at this size.* *Measured in Task 11: 22,111 × 1,152 float32 is 101.9 MB, loads in 0.2 s, and a search over all of Colorado takes about 20 ms.*
 5. **Places:** counties and presets from `regions.json`, no geocoding service. *Default proposed; keeps runs deterministic and evals stable.*
 6. **Usage and keys in Supabase:** reuses the existing stack and makes spend queryable with SQL. *Default proposed; the alternative is a Modal Dict, with no SQL history.*
-7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.* **Proposed:** Claude Haiku 5.5 with thinking off (Model and Cost), pending the Gemini and OpenAI comparison.
+7. **Default model:** chosen in Task 18 by eval score and cost, from the candidates in Model and Cost. *Owner to confirm after Task 18.* **Proposed:** Claude Haiku 5.5 with thinking off (Model and Cost). Only Claude models are compared (owner, 2026-12-11).
 8. **Directory names:** `api/` and `web/`. *Default proposed; rename before Task 2 if you'd rather use project-specific names, as Saka Wilderness does with `green/` and `gates/`.*
 9. **Name:** the repository is already public as `solar-site-scout`. Keep `sitescout` as the package name until approval, then decide on Plainsight or another name before the demo is deployed or announced. A rename later means renaming the repository, the package and the Modal app.
 
