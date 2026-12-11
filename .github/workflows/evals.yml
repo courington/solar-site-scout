@@ -1,10 +1,7 @@
-# Live evals (SPEC.md, Evals, CI): the 24 cases against SITESCOUT_MODEL on pull requests that touch the agent
-# or the evals, and on every push to main. Fails below 22 of 24, or more than 2 cases below main's latest
-# committed result for the same model and thinking level. A run spends at most $1 (evals.run --spend-cap).
-#
-# Spends money. Until the repository has the provider key and the store source below, the job skips with a
-# warning instead of failing. The store can't be committed or attached to a release before SPEC.md Open
-# Question 3 is settled, so it comes from the Modal Volume the backend will use (proposed; not yet created).
+# The eval gate (SPEC.md, Evals, CI). Offline: no provider key and no store in GitHub (owner, 2026-12-11).
+# Live evals run on the owner's machine (`make evals`) and the results file is committed with the change. This
+# job checks that a change to the gated files (evals/run.py GATED_FILES) adds a results file produced by that
+# exact code, scoring at least 22 of 24 and no more than 2 cases below main's latest result.
 name: evals
 
 on:
@@ -14,105 +11,65 @@ on:
       - api/sitescout/tools.py
       - api/sitescout/models.py
       - api/sitescout/thresholds.py
-      - evals/**
+      - api/sitescout/validator.py
+      - evals/cases.yaml
+      - evals/evaluators.py
+      - evals/run.py
+      - evals/gate.py
+      - evals/results/**
       - .github/workflows/evals.yml
   push:
     branches: [main]
-  workflow_dispatch:
+    paths:
+      - api/sitescout/agent.py
+      - api/sitescout/tools.py
+      - api/sitescout/models.py
+      - api/sitescout/thresholds.py
+      - api/sitescout/validator.py
+      - evals/cases.yaml
+      - evals/evaluators.py
+      - evals/run.py
+      - evals/gate.py
+      - evals/results/**
+      - .github/workflows/evals.yml
 
 permissions:
   contents: read
 
 concurrency:
   group: evals-${{ github.ref }}
-  cancel-in-progress: true # a newer push makes an older run's spend pointless
+  cancel-in-progress: true
 
 jobs:
-  evals:
+  gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      SITESCOUT_MODEL: ${{ vars.SITESCOUT_MODEL || 'anthropic:claude-haiku-5-5' }}
-      SITESCOUT_THINKING: ${{ vars.SITESCOUT_THINKING || 'off' }}
-      STORE_VOLUME: ${{ vars.SITESCOUT_STORE_VOLUME }}
-      PYDANTIC_AI_NO_BANNER: "1"
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # main's results come from the base commit
 
-      - name: Check setup
-        id: setup
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-        run: |
-          missing=""
-          [ -n "$ANTHROPIC_API_KEY" ] || missing="$missing ANTHROPIC_API_KEY(secret)"
-          [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ] || missing="$missing MODAL_TOKEN_ID/MODAL_TOKEN_SECRET(secrets)"
-          [ -n "$STORE_VOLUME" ] || missing="$missing SITESCOUT_STORE_VOLUME(variable)"
-          if [ -n "$missing" ]; then
-            echo "::warning::Live evals skipped: not set up yet. Missing:$missing"
-            echo "Live evals skipped: missing$missing" >> "$GITHUB_STEP_SUMMARY"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 (no floating major tag is published)
-        if: steps.setup.outputs.ready == 'true'
         with:
           working-directory: api
           enable-cache: true
           cache-dependency-glob: api/uv.lock
 
       - name: Install
-        if: steps.setup.outputs.ready == 'true'
         working-directory: api
         run: uv sync --locked
 
-      - name: Fetch the store
-        if: steps.setup.outputs.ready == 'true'
-        env:
-          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-        run: |
-          uvx modal==1.7.0 volume get "$STORE_VOLUME" / data  # not yet run: the Volume doesn't exist
-          test -f data/manifest.json
-
-      - name: Run the 24 cases
-        if: steps.setup.outputs.ready == 'true'
-        working-directory: api
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          LOGFIRE_TOKEN: ${{ secrets.LOGFIRE_TOKEN }} # optional: traces go to Logfire only when set
-        run: |
-          PYTHONPATH=.. uv run python -m evals.run --model "$SITESCOUT_MODEL" --thinking "$SITESCOUT_THINKING" \
-            --data ../data --spend-cap 1.0
-          # the run's results file: the one file under evals/results that git doesn't know (details/ is ignored)
-          new=$(git ls-files --others --exclude-standard --full-name ../evals/results/ | grep '\.json$' | head -1)
-          echo "RESULTS=$GITHUB_WORKSPACE/$new" >> "$GITHUB_ENV"
-
-      - name: Main's results
-        if: steps.setup.outputs.ready == 'true'
+      - name: Main's tree
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           mkdir -p base
-          if [ -n "$BASE" ] && git cat-file -e "$BASE:evals/results" 2>/dev/null; then
-            git archive "$BASE" evals/results | tar -x -C base
+          if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
+            git archive "$BASE" api/sitescout evals | tar -x -C base
           fi
-          mkdir -p base/evals/results
 
       - name: Gate
-        if: steps.setup.outputs.ready == 'true'
         working-directory: api
-        run: PYTHONPATH=.. uv run python -m evals.gate --results "$RESULTS" --baseline-dir ../base/evals/results
-
-      # Scores and aggregates only: evals/results/details/ names cells and stays out (Open Question 3).
-      - uses: actions/upload-artifact@v7
-        if: always() && steps.setup.outputs.ready == 'true' && env.RESULTS != ''
-        with:
-          name: evals-results
-          path: ${{ env.RESULTS }}
+        env:
+          PYDANTIC_AI_NO_BANNER: "1"
+        run: PYTHONPATH=.. uv run python -m evals.gate --base ../base

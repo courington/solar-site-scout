@@ -23,7 +23,7 @@ A Pydantic AI agent reads the question, turns it into explicit constraints, call
 5. As a user, when I ask for something V1 can't do (interconnection capacity, land ownership, another state), I'm told so plainly, and the parts it can do still run.
 6. As a demo visitor, I can run a few questions for free, see cached answers to the example questions without spending anything, and use an access key for more.
 
-**What the project is built to show.** The engineering is the point as much as the map: typed tool use with Pydantic models at every boundary, embeddings and retrieval over precomputed vectors, an eval suite that runs in CI and is scored, Logfire tracing of every tool call and LLM span, and a per-query cost and latency budget that is enforced, not just measured. It is also a full-stack build, from a one-time data extraction to a deployed backend and a map UI. Terrain is familiar ground: Saka Wilderness computes slope and aspect from DEM tiles, and hike-met computes terrain effort.
+**What the project is built to show.** The engineering is the point as much as the map: typed tool use with Pydantic models at every boundary, embeddings and retrieval over precomputed vectors, an eval suite that is scored and gated in CI, Logfire tracing of every tool call and LLM span, and a per-query cost and latency budget that is enforced, not just measured. It is also a full-stack build, from a one-time data extraction to a deployed backend and a map UI. Terrain is familiar ground: Saka Wilderness computes slope and aspect from DEM tiles, and hike-met computes terrain effort.
 
 **Cell, fragment and block (important):**
 
@@ -544,7 +544,7 @@ Statuses: 401 for a malformed access key, 422 for a bad question, 429 with `Retr
 
 ## Evals
 
-Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite runs in CI and is scored, and a drop blocks the merge.
+Evals are the core of this project: the agent is only as trustworthy as the checks it passes. The suite is run on every change to the agent and scored, CI checks the result, and a drop blocks the merge.
 
 **The suite:** 24 questions in `evals/cases.yaml`, built with `pydantic_evals` (`Dataset`, `Case`, custom `Evaluator`s). Every expected property is checked in code against the store. There is no LLM judge in V1.
 
@@ -576,7 +576,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - **Checks against the store:** limits and areas are checked against the store's values, not the answer's. Evidence is compared to a fresh store read, leaving out similarity, which depends on the run. "Suitable" counts as banned wording in any sentence without "candidate".
 - **Recall@10:** `Store.cells_within` applies the case's area and limits in DuckDB, `ranking.score_cells` orders the result by the case's `rank_weights` (flatness by default), and recall is the share of those top 10 the answer returned. It isn't reported for similarity cases or when the store's filter is empty.
 - **The runner:** `make evals MODEL=<id> [THINKING=<level>]` runs the cases one at a time. It stops starting new cases once the run's spend reaches $1 (`--spend-cap`). A budget stop or a provider error fails that case, not the suite. The run is wrapped in a Logfire span tagged `eval`.
-- **Results file:** `evals/results/<model>[-thinking-<level>]-<date>.json` holds the thinking level, the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
+- **Results file:** `evals/results/<model>[-thinking-<level>]-<date>.json` holds the thinking level, the code hash (CI, below), the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
 - **Feasibility:** every case is checked against the real store, when one is present, to have enough cells to meet its minimum, and the empty case has none.
 - **First live run (2026-12-10, `anthropic:claude-haiku-5-5`, default settings): 5 of 24 passed, $0.12 in total.**
   - **Budget stops:** 17 of the 19 failures stopped at a per-question cap before answering, 9 on tokens and 8 on wall time.
@@ -623,16 +623,15 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 **CI:**
 
 - **Every push:** offline tests only. The agent runs against Pydantic AI's `TestModel` and `FunctionModel` (scripted tool calls), so the tools, the validator and the scorer are tested without a provider key.
-- **Pull requests that touch `api/sitescout/agent.py`, `tools.py`, `models.py` or `thresholds.py`, or `evals/`, and every push to `main`:** the live eval job runs the 24 cases against `SITESCOUT_MODEL`. It fails below 22 of 24, or more than 2 cases below the latest `main` result. A run spends at most $1 (the job sets a lower daily cap through the same spend guard as the API).
-
-  *Built in Task 18* (`.github/workflows/evals.yml`, `evals/gate.py`):
-
-  - **Model:** the repository variables `SITESCOUT_MODEL` and `SITESCOUT_THINKING`, defaulting to `anthropic:claude-haiku-5-5` and `off`. It can also be started by hand (`workflow_dispatch`).
-  - **"Main's result"** is the latest committed results file for the same model and thinking level, read from the PR's base commit (or, on a push, the commit before it). Results from CI runs aren't committed by the job; each run uploads its results file, without `details/`, as an artifact, and the owner commits one to move the baseline. With no baseline for that model and level, only the 22 bar applies.
-  - **Spend:** the run's `--spend-cap 1.0`, and a newer push cancels an older run of the same branch. The daily cap through the API's spend guard waits for `limits.py` (Phase 5).
-  - **The store:** it can't be committed or attached to a release before Open Question 3 is settled, so the job copies it from the Modal Volume the backend will mount (repository variable `SITESCOUT_STORE_VOLUME`, secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`). *Proposed, owner to confirm; the Volume doesn't exist yet.*
-  - **Until it's set up,** with the provider key secret (`ANTHROPIC_API_KEY`) or the store settings missing, the job skips with a warning rather than failing. `LOGFIRE_TOKEN` is optional.
-  - **Not yet shown:** a passing run on the branch and a failing run on a deliberately broken prompt (Task 18's acceptance criterion). Both need the setup above.
+- **Live evals run locally; CI gates the committed results** (*decided 2026-12-11, owner*). GitHub holds no provider key and no store. On a public repository a key in Actions is exposed to every dependency and action the job runs, and the store can't be committed or released before Open Question 3 is settled. So the owner runs `make evals` on the change and commits the results file with it, and CI checks that file offline.
+- **The gated files** (`GATED_FILES` in `evals/run.py`): `api/sitescout/agent.py`, `tools.py`, `models.py`, `thresholds.py` and `validator.py`, and `evals/cases.yaml`, `evaluators.py` and `run.py`. Each results file records `code_hash`, a SHA-256 of their paths and contents, taken as the run starts.
+- **The gate** (`.github/workflows/evals.yml`, `evals/gate.py`; `make gate` runs it locally) runs on pull requests that touch the gated files, `evals/gate.py`, `evals/results/` or the workflow, and on pushes to `main` that do. It compares the change with `main`'s tree: the PR's base commit, or on a push the commit before it.
+  - If the gated files match `main`'s, it passes with nothing to check.
+  - Otherwise, among the results files the change adds for the default model and thinking level (`anthropic:claude-haiku-5-5`, `off`, in `gate.py` until Decision 7 is confirmed), the newest must have the current `code_hash`.
+  - That file must score at least 22 of 24, and no more than 2 cases below `main`'s latest committed results file for that model and level. With no file on `main` for them, only the 22 bar applies.
+  - A file with a different hash, or from before hashes were recorded, means the code changed after the run: the gate fails and asks for a fresh `make evals`.
+- **What this gives up:** CI doesn't run the model. A results file is only as honest as whoever ran it, which suits a one-owner project. Live runs in CI can return later behind a protected environment with a capped key, once the store has a home the job may read (Out of Scope).
+- **Spend:** each local run stops at $1 (`--spend-cap`). Every change to a gated file costs a fresh run, about $0.04 on Haiku 5.5.
 - **Model comparison:** `make evals MODEL=<id>` runs any candidate locally and writes a results file; the README's table comes from these files.
 
 ## Observability
@@ -704,7 +703,7 @@ Frontend unit:  make test-unit
 E2E:            make test-e2e
 All offline:    make test
 Evals (live):   make evals MODEL=<model id> [THINKING=<level>]  (needs a provider key; spends money)
-Eval gate:      cd api && PYTHONPATH=.. uv run python -m evals.gate --results <file> --baseline-dir <main's evals/results>
+Eval gate:      make gate [MODEL=<id>] [THINKING=<level>]  (offline; what CI's evals job runs)
 Examples:       make examples               (regenerates cached example answers)
 Deploy:         make deploy                 (modal deploy; Railway deploys the frontend from main)
 Lint:           cd api && uv run ruff check · cd web && npm run lint
@@ -744,7 +743,7 @@ evals/
   cases.yaml               → the 24 cases
   evaluators.py            → property checks and recall@10
   run.py                   → runs a model over the cases, writes results/
-  gate.py                  → passes or fails a CI run (22 of 24, at most 2 below main)
+  gate.py                  → CI's offline gate: a fresh results file, 22 of 24, at most 2 below main
   results/                 → one JSON per run (committed for the README table)
 data/                      → the store (git-ignored; built by make extract, uploaded to the Volume)
 web/src/
@@ -760,7 +759,7 @@ docs/
   demo.gif
 supabase/migrations/<timestamp>_scout_runs.sql
 .github/workflows/ci.yml   → offline tests on every push
-.github/workflows/evals.yml → live evals (paths filter + main)
+.github/workflows/evals.yml → eval gate over committed results (paths filter + main)
 ```
 
 ## Code Style
@@ -871,18 +870,18 @@ All 10 match their values: flat cells are flat, lit cells hold towns, dense-vege
 1. Task 1's probe has run, and Open Questions 1–6 are answered in this spec with the source of each answer.
 2. `make extract` builds the store for every Colorado cell from pinned dataset revisions, and a rerun gives byte-identical Parquet.
 3. The flagship question returns at least 5 candidates that meet every constraint in the interpretation, with evidence that matches the store.
-4. The eval suite scores at least 22 of 24 on the chosen default model, in CI, with results committed.
+4. The eval suite scores at least 22 of 24 on the chosen default model, with results committed and checked by CI's eval gate.
 5. Median cost per live question is $0.01 or less and p95 latency is 20 s or less on the eval suite, measured from Logfire.
 6. Every live answer and eval run appears in Logfire with tool spans, token counts and cost.
 7. The public demo is deployed: examples load without a model call, the per-IP limit and daily cap work (tested live once each), and an access key raises the limit.
 8. The UI shows interpretation, candidates on the map, the evidence card, steps, usage, the caveat and the attributions.
-9. `make test` passes locally and in CI; the eval workflow passes on `main`.
+9. `make test` passes locally and in CI; the eval gate passes on `main`.
 10. The README has the architecture diagram, the demo GIF, and the cost and model-choice notes below.
 11. Manual checks 1–3 are done and recorded here.
 
 ## README and Demo
 
-- **Architecture diagram** (`docs/architecture.svg`): Major TOM on Hugging Face → one-time extraction → Parquet + DuckDB store in a Modal Volume → FastAPI + Pydantic AI agent on Modal (tools, validator, usage limits) → Vue + Mapbox on Railway; Logfire beside the backend; Supabase for usage; the eval job in GitHub Actions against the same agent.
+- **Architecture diagram** (`docs/architecture.svg`): Major TOM on Hugging Face → one-time extraction → Parquet + DuckDB store in a Modal Volume → FastAPI + Pydantic AI agent on Modal (tools, validator, usage limits) → Vue + Mapbox on Railway; Logfire beside the backend; Supabase for usage; the eval gate in GitHub Actions over committed results.
 - **60-second demo GIF** (`docs/demo.gif`): type the flagship question → steps appear → candidates on the map → open the top cell's evidence card → open the steps list → show the usage line. Recorded on the deployed site, not locally.
 - **Cost and model choice:** a table from `evals/results/` with each candidate model's score out of 24, median cost, p50 and p95 latency, and the date prices were read; which model is the default and why; what the daily cap and per-query caps are.
 - **Evals:** what the suite checks, how to run it, and the current score with a link to the latest results file.
@@ -913,6 +912,7 @@ These go in the README and, in short form, in the UI caveat.
 - **Saved searches, accounts, sharing a result by link.**
 - **Imperial units toggle.**
 - **An LLM judge for reasoning quality** in the evals.
+- **Live evals in CI:** run the suite in GitHub Actions behind a protected environment (the owner approves each run) with a dedicated, spend-capped provider key, once the store has a source the job may read. V1 gates committed results instead (Evals, CI).
 - **One consistent nighttime-light year:** EOG's annual VNL 2024 for every cell, instead of Major TOM's per-cell years. Deferred because it adds a dataset and a registration step (Checkpoint 1).
 
 ## Future

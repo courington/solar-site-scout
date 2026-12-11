@@ -442,13 +442,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Estimated scope:** Medium
 
-## Task 18: Model comparison, default model and the live eval workflow
+## Task 18: Model comparison, default model and the eval gate
 
-**Description:** Check each provider's current small models, run the suite on each candidate (**ask first**; the total cost is estimated before running), record prices with the date, and propose the default (Decision 7). Add `evals.yml`: path-filtered PRs and every push to `main`, failing below 22 of 24 or more than 2 cases below `main`'s result, with a $1 run cap. Record the token split from Logfire.
+**Description:** Check each provider's current small models, run the suite on each candidate (**ask first**; the total cost is estimated before running), record prices with the date, and propose the default (Decision 7). Add `evals.yml`: path-filtered PRs and every push to `main`, checking the committed results file offline and failing below 22 of 24 or more than 2 cases below `main`'s result. Record the token split from Logfire. *Changed 2026-12-11 (owner): no provider key or store in GitHub, so live runs stay local and CI gates their committed results (SPEC.md, Evals, CI).*
 
 **Acceptance criteria:**
 - [ ] At least three candidates scored; the comparison table and prices (with date) are in the spec
-- [ ] The workflow passes on the branch with the chosen model, and is shown failing on a deliberately broken prompt
+- [ ] The gate passes on the branch with a fresh results file for the chosen model, and is shown failing on a stale or missing one
 - [ ] Success criteria 4 and 5 met, or the gap reported to the owner
 
 **Verification:**
