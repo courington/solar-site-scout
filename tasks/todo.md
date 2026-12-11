@@ -501,12 +501,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** `limits.py` talks to Supabase through httpx. It enforces 5 an hour per hashed IP, 50 an hour with a valid hashed key, and the daily cap (including the key holders' separate cap), and logs every run to `scout_runs`. Add the migration. **Ask first** before creating the tables on the real Supabase project.
 
 **Acceptance criteria:**
-- [ ] The 6th question in an hour from one IP gets 429 with `Retry-After`; a valid key gets through
-- [ ] Reaching the daily cap returns 503 `daily_cap_reached`, and the examples still work
-- [ ] Raw IPs and keys never reach logs or the database
+- [x] The 6th question in an hour from one IP gets 429 with `Retry-After`; a valid key gets through
+- [x] Reaching the daily cap returns 503 `daily_cap_reached`, and the examples still work
+- [x] Raw IPs and keys never reach logs or the database (tested on the stored rows and the exported spans)
 
 **Verification:**
-- [ ] Tests pass: `cd api && uv run pytest tests/test_limits.py` (against a faked Supabase)
+- [x] Tests pass: `cd api && uv run pytest tests/test_limits.py` (against a faked Supabase)
+- [ ] The migration applied to the real Supabase project (ask first)
 
 **Dependencies:** Task 19
 
@@ -520,7 +521,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Task 21: Modal deployment and cached examples
 
-**Description:** `deploy/modal_app.py` sets up the ASGI app, the read-only Volume holding `data/` and the one secret. `make examples` regenerates the cached example answers; `make deploy` deploys. Measure cold- and warm-start latency. **Ask first** before the first deploy and the Volume upload.
+**Description:** `deploy/modal_app.py` sets up the ASGI app (`sitescout.api:serve`), the read-only Volume holding `data/` and the one secret (which now also holds `IP_HASH_SECRET`). Check which address Modal gives the app (the socket or `X-Forwarded-For`) and set `Limits.forwarded_hops` to match, or every visitor shares one hourly limit. `make examples` regenerates the cached example answers; `make deploy` deploys. Measure cold- and warm-start latency. **Ask first** before the first deploy and the Volume upload.
 
 **Acceptance criteria:**
 - [ ] Deployed `/health` reports the manifest and model
