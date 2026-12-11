@@ -751,7 +751,12 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - Execute on `scout_spent_since` is revoked from them too; Supabase makes new functions executable by everyone by default.
   - To revoke an access key, set its `expires_at`.
   - It was checked in Supabase's Postgres 17 image: data, the status check, the per-pool sums, permission denied for `anon` and `authenticated`, and the hourly query using its index.
-  - It hasn't been applied to the real project.
+  - **Applied to the real project on 2026-12-11** by the owner, in the SQL editor. Checked over the REST API:
+    - The secret key reads both tables and calls `scout_spent_since`.
+    - The publishable key is refused (permission denied) on reading either table, inserting into `scout_runs` and calling the function.
+    - A bad `status` is rejected.
+    - `SupabaseUsage`'s read queries (`find_key`, `recent_runs` by IP and by key, `spent_since` for both pools) all answer.
+    - No rows were written. The first write comes with Checkpoint 6's live limit tests.
 - **Access keys** are minted with `cd api && uv run python -m scripts.new_access_key --label <who> [--days N]`. It stores the hash and prints the key once.
 
 ## Tech Stack

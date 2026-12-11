@@ -507,7 +507,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Verification:**
 - [x] Tests pass: `cd api && uv run pytest tests/test_limits.py` (against a faked Supabase)
-- [ ] The migration applied to the real Supabase project (ask first)
+- [x] The migration applied to the real Supabase project (owner, 2026-12-11, in the SQL editor; checked over REST)
 
 **Dependencies:** Task 19
 
