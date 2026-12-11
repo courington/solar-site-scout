@@ -28,6 +28,7 @@ from sitescout.models import (
     SimilarityEvidence,
     SimilarityQuery,
     SimilarityResult,
+    Step,
     TerrainEvidence,
     TerrainFilter,
     VegetationEvidence,
@@ -45,6 +46,8 @@ class ScoutDeps:
 
     store: Store
     sets: CellSets = field(default_factory=CellSets)
+    steps: list[Step] = field(default_factory=list)  # filled by agent.StepRecorder as tools run
+    validator_retries: int = 0  # answers the output validator sent back (Task 16)
 
 
 # Two retries per tool: enough for the model to fix a name or an id, not enough to loop.

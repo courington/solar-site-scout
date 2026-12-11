@@ -4,7 +4,7 @@ This module mirrors the spec's "Core models" block; tests/test_models.py fails i
 drift apart. Change the spec first, then this file.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -12,6 +12,9 @@ from sitescout.thresholds import CO_MAX_LAT, CO_MAX_LON, CO_MIN_LAT, CO_MIN_LON
 
 CellId = Annotated[str, Field(pattern=r"^\d+[UD]_\d+[LR]$")]  # normalized form; confirmed in Task 1
 Season = Literal["winter", "spring", "summer", "autumn"]  # meteorological: Dec-Feb is winter
+
+# Every answer's caveats include this line (SPEC.md, Agent and Tools: output validator)
+SCREENING_CAVEAT = "Screening only: not an engineering, permitting or interconnection assessment."
 SEASON_OF_MONTH: dict[int, Season] = {
     **dict.fromkeys((12, 1, 2), "winter"),
     **dict.fromkeys((3, 4, 5), "spring"),
@@ -216,3 +219,23 @@ class SiteScoutAnswer(BaseModel):
     candidates: list[Candidate] = Field(max_length=10)
     summary: str = Field(max_length=600)
     caveats: list[str]  # always includes the screening-only caveat
+
+
+# What a run adds around the answer; Task 19's ScoutResponse wraps them
+
+
+class Step(BaseModel):
+    tool: str
+    input: dict[str, Any]  # the tool's arguments as the model sent them
+    result_count: int | None  # cells in the new set or cells returned; None for a retried call or a distance
+    ms: int
+    error: str | None = None  # the retry message the model got back, if the call failed
+
+
+class Usage(BaseModel):
+    model: str
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None  # None when the model has no published price
+    latency_ms: int

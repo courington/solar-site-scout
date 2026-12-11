@@ -103,7 +103,7 @@ The data slices (T7, T8–T9, T10, T11–T12) are independent in data, but Decis
 - [ ] Every tool tested on the fixture store
 
 ### Phase 4: Agent and evals
-- [ ] Task 15: Agent with offline tests and Logfire tracing
+- [x] Task 15: Agent with offline tests and Logfire tracing
 - [ ] Task 16: Output validator
 - [ ] Task 17: Eval suite (24 cases, scorer, recall@10)
 - [ ] Task 18: Model comparison, default model and the live eval workflow
