@@ -197,7 +197,7 @@ class RankResult(BaseModel):
     cells: list[RankedCell]
 
 
-# The agent's output type
+# The agent's output type: what the model writes. It names cells; it never copies their numbers.
 
 
 class Interpretation(BaseModel):
@@ -206,11 +206,26 @@ class Interpretation(BaseModel):
     not_evaluated: list[str]  # e.g. ["grid interconnection capacity: not in V1 data"]
 
 
-class Candidate(BaseModel):
-    rank: int
-    cell_id: CellId
-    score: float
+class CandidatePick(BaseModel):
+    cell_id: CellId  # a cell rank_cells or describe_cells returned in this run
     reasoning: str = Field(max_length=400)  # the model's words; numbers in it must match evidence
+
+
+class AgentAnswer(BaseModel):
+    interpretation: Interpretation
+    candidates: list[CandidatePick] = Field(max_length=10)
+    summary: str = Field(max_length=600)
+    caveats: list[str]  # always includes the screening-only caveat
+
+
+# The run's answer: the server attaches each pick's rank, score and evidence from the tools' results
+
+
+class Candidate(BaseModel):
+    rank: int  # 1 = best; by rank score, then cell_id
+    cell_id: CellId
+    score: float | None  # the rank_cells score; None for a cell only describe_cells returned
+    reasoning: str = Field(max_length=400)
     evidence: CellEvidence
 
 

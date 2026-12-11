@@ -1,15 +1,16 @@
 """The output validator (SPEC.md, Agent and Tools): re-check an answer against this run and the store.
 
-Five checks, each a Failure with a reason the model can act on:
+The model writes an AgentAnswer: cell ids and reasoning, no numbers. Four checks, each a Failure with a reason
+the model can act on:
   unknown_id   a candidate's cell_id didn't come from rank_cells or describe_cells in this run
-  evidence     a candidate's evidence (re-read from the store) or rank score differs from what the tools gave
   constraint   a candidate breaks a constraint stated in interpretation.constraints
   reasoning    a number or date in a candidate's reasoning isn't in its evidence
   caveat       caveats lack the screening-only caveat
 
 validate_output() is registered on the agent. The first failing answer raises ModelRetry with every reason; a
 second failing answer is returned with the failing candidates removed, the caveat added, and a caveat saying
-what was removed and why.
+what was removed and why. build_answer() then turns the picks into the run's SiteScoutAnswer, attaching each
+candidate's evidence (re-read from the store) and rank score, so the model never copies a number.
 """
 
 import json
@@ -21,7 +22,7 @@ from typing import Any
 import logfire
 from pydantic_ai import ModelRetry, RunContext
 
-from sitescout.models import SCREENING_CAVEAT, Candidate, SiteScoutAnswer
+from sitescout.models import SCREENING_CAVEAT, AgentAnswer, Candidate, CandidatePick, CellEvidence, SiteScoutAnswer
 from sitescout.thresholds import FLAT_MAX_DEG
 from sitescout.tools import ScoutDeps, evidence
 
@@ -30,7 +31,7 @@ TOLERANCE = 1e-9
 
 @dataclass(frozen=True)
 class Failure:
-    kind: str  # unknown_id, evidence, constraint, reasoning or caveat
+    kind: str  # unknown_id, constraint, reasoning or caveat
     cell_id: str | None  # None for a failure of the whole answer
     message: str
 
@@ -119,75 +120,71 @@ def matches(token: str, allowed: list[float]) -> bool:
 
 
 def reasoning_failures(c: Candidate, ev: dict[str, Any], constraint_values: list[float]) -> list[str]:
-    """Numbers and dates in the reasoning that aren't in the candidate's evidence."""
+    """Numbers and dates in the reasoning that aren't in the candidate's evidence, rank or score."""
     text = c.reasoning.replace("\u2212", "-")  # a typographic minus sign
     dates = set(ISO_DATE.findall(text))
     known_dates = set(strings_in(ev))
     bad = sorted(d for d in dates if d not in known_dates)
     text = ISO_DATE.sub(" ", CELL_ID.sub(" ", text))
-    allowed = [*numbers_in(ev), c.score, float(c.rank), FLAT_MAX_DEG, *constraint_values]
+    score = [c.score] if c.score is not None else []
+    allowed = [*numbers_in(ev), *score, float(c.rank), FLAT_MAX_DEG, *constraint_values]
     bad += [tok for tok in REASONING_NUMBER.findall(text) if not matches(tok, allowed)]
     return bad
+
+
+# ---------------------------------------------------------------- the picks as candidates
+
+
+def candidates(deps: ScoutDeps, picks: list[CandidatePick]) -> list[Candidate]:
+    """The picks this run's tools returned, as candidates with stored evidence and rank scores, best first.
+
+    Cells rank_cells scored come first, by score and then cell_id; cells only describe_cells returned follow in
+    the model's order. A cell picked twice counts once; a cell the tools never returned is left out.
+    """
+    reasons = {}
+    for p in picks:
+        if p.cell_id in deps.returned:
+            reasons.setdefault(p.cell_id, p.reasoning)
+    scored = sorted((c for c in reasons if c in deps.ranked_scores), key=lambda c: (-deps.ranked_scores[c], c))
+    ordered = scored + [c for c in reasons if c not in deps.ranked_scores]
+    rows = deps.store.cell_rows(ordered)
+    return [
+        Candidate(
+            rank=i,
+            cell_id=c,
+            score=deps.ranked_scores.get(c),
+            reasoning=reasons[c],
+            evidence=stored_evidence(deps, rows[c], deps.returned[c]),
+        )
+        for i, c in enumerate(ordered, start=1)
+    ]
+
+
+def stored_evidence(deps: ScoutDeps, row: dict[str, Any], returned: CellEvidence) -> CellEvidence:
+    """A cell's evidence re-read from the store, with the similarity the tool gave (the store has none)."""
+    return evidence(deps.store, row, None, None).model_copy(update={"similarity": returned.similarity})
 
 
 # ---------------------------------------------------------------- the checks
 
 
-def first_difference(ours: Any, stored: Any, path: str = "") -> tuple[str, Any, Any] | None:
-    if isinstance(stored, dict) and isinstance(ours, dict):
-        for k in stored:
-            d = first_difference(ours.get(k), stored[k], f"{path}.{k}" if path else k)
-            if d:
-                return d
-        return None
-    if isinstance(stored, float) and isinstance(ours, int | float) and not isinstance(ours, bool):
-        return None if abs(ours - stored) < TOLERANCE else (path, ours, stored)
-    return None if ours == stored else (path, ours, stored)
-
-
-def check_answer(deps: ScoutDeps, answer: SiteScoutAnswer) -> list[Failure]:
+def check_answer(deps: ScoutDeps, answer: AgentAnswer) -> list[Failure]:
     """Every failure in the answer; an empty list means it passes."""
-    failures: list[Failure] = []
+    failures: list[Failure] = [
+        Failure(
+            "unknown_id",
+            p.cell_id,
+            f"Candidate {p.cell_id} did not come from rank_cells or describe_cells in this run; "
+            "use only cells those tools returned.",
+        )
+        for p in answer.candidates
+        if p.cell_id not in deps.returned
+    ]
     constraints = [p for text in answer.interpretation.constraints for p in parse_constraint(text)]
     constraint_values = [v for _, _, v in constraints]
-    rows = deps.store.cell_rows([c.cell_id for c in answer.candidates if c.cell_id in deps.returned])
 
-    for c in answer.candidates:
-        returned = deps.returned.get(c.cell_id)
-        if returned is None:
-            failures.append(
-                Failure(
-                    "unknown_id",
-                    c.cell_id,
-                    f"Candidate {c.cell_id} did not come from rank_cells or describe_cells in this run; "
-                    "use only cells those tools returned.",
-                )
-            )
-            continue
-        stored = evidence(deps.store, rows[c.cell_id], None, None).model_copy(
-            update={"similarity": returned.similarity}
-        )
-        stored_ev = stored.model_dump(mode="json")
-        diff = first_difference(c.evidence.model_dump(mode="json"), stored_ev)
-        if diff:
-            path, ours, theirs = diff
-            failures.append(
-                Failure(
-                    "evidence",
-                    c.cell_id,
-                    f"Candidate {c.cell_id}'s evidence differs from the store at {path} (answer {ours}, store {theirs}); "
-                    "copy evidence exactly from rank_cells or describe_cells.",
-                )
-            )
-        ranked = deps.ranked_scores.get(c.cell_id)
-        if ranked is not None and abs(ranked - c.score) > TOLERANCE:
-            failures.append(
-                Failure(
-                    "evidence",
-                    c.cell_id,
-                    f"Candidate {c.cell_id}'s score is {c.score}, but rank_cells gave {ranked}; copy the score exactly.",
-                )
-            )
+    for c in candidates(deps, answer.candidates):
+        stored_ev = c.evidence.model_dump(mode="json")
         for path, op, limit in constraints:
             value = field_value(stored_ev, path)
             ok = value is not None and getattr(operator, "le" if op == "<=" else "ge")(
@@ -203,7 +200,7 @@ def check_answer(deps: ScoutDeps, answer: SiteScoutAnswer) -> list[Failure]:
                         "drop it or state the constraint that was applied.",
                     )
                 )
-        bad = reasoning_failures(c, stored_ev | {"score": c.score}, constraint_values)
+        bad = reasoning_failures(c, stored_ev, constraint_values)
         if bad:
             failures.append(
                 Failure(
@@ -219,7 +216,7 @@ def check_answer(deps: ScoutDeps, answer: SiteScoutAnswer) -> list[Failure]:
     return failures
 
 
-def trim(answer: SiteScoutAnswer, failures: list[Failure]) -> SiteScoutAnswer:
+def trim(answer: AgentAnswer, failures: list[Failure]) -> AgentAnswer:
     """The answer without its failing candidates, with the screening caveat and a caveat naming what was removed."""
     removed = sorted({f.cell_id for f in failures if f.cell_id is not None})
     caveats = list(answer.caveats)
@@ -236,7 +233,7 @@ def trim(answer: SiteScoutAnswer, failures: list[Failure]) -> SiteScoutAnswer:
     )
 
 
-async def validate_output(ctx: RunContext[ScoutDeps], answer: SiteScoutAnswer) -> SiteScoutAnswer:
+async def validate_output(ctx: RunContext[ScoutDeps], answer: AgentAnswer) -> AgentAnswer:
     """The agent's output validator: retry once with the reasons, then trim."""
     failures = check_answer(ctx.deps, answer)
     if not failures:
@@ -252,3 +249,18 @@ async def validate_output(ctx: RunContext[ScoutDeps], answer: SiteScoutAnswer) -
         reasons=json.dumps([f.message for f in failures]),
     )
     return trimmed
+
+
+def build_answer(deps: ScoutDeps, answer: AgentAnswer) -> SiteScoutAnswer:
+    """The run's answer: each pick with its stored evidence and rank score.
+
+    Ranks count the candidates the validator trimmed, so a trimmed answer keeps the remaining candidates' ranks.
+    """
+    trimmed = [CandidatePick(cell_id=c, reasoning="") for c in deps.validator_trimmed if c in deps.returned]
+    kept = {p.cell_id for p in answer.candidates}
+    return SiteScoutAnswer(
+        interpretation=answer.interpretation,
+        candidates=[c for c in candidates(deps, [*answer.candidates, *trimmed]) if c.cell_id in kept],
+        summary=answer.summary,
+        caveats=answer.caveats,
+    )

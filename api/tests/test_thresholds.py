@@ -63,7 +63,7 @@ def test_spec_defaults() -> None:
 
 def test_per_query_caps_match_spec() -> None:
     assert thresholds.MAX_MODEL_REQUESTS == 10
-    assert thresholds.MAX_TOTAL_TOKENS == 40_000
+    assert thresholds.MAX_TOTAL_TOKENS == 80_000
     assert thresholds.MAX_COST_USD == 0.03
     assert thresholds.MAX_WALL_SECONDS == 25
     assert thresholds.MAX_CANDIDATES == 10

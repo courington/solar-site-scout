@@ -115,16 +115,17 @@ FRAGMENT_HALF_SIDE_KM = 1.92
 MAX_CANDIDATES = 10
 # Source: SPEC.md Model and Cost, per-query budget (hard cap; the run stops).
 MAX_MODEL_REQUESTS = 10
-# Source: SPEC.md Model and Cost, per-query budget (hard cap).
-MAX_TOTAL_TOKENS = 40_000
+# Source: SPEC.md Model and Cost, per-query budget (hard cap). Raised from 40,000 in Task 18 (owner, 2026-12-10):
+# a full 6-request flow resends ~6,000 tokens of prompt and schemas each time, and cached tokens count too.
+MAX_TOTAL_TOKENS = 80_000
 # Source: SPEC.md Model and Cost, per-query budget (hard cap, USD).
 MAX_COST_USD = 0.03
 # Source: SPEC.md Model and Cost, per-query budget (hard cap, seconds).
 MAX_WALL_SECONDS = 25
 # Source: SPEC.md Model and Cost, per-query budget (median target; reported, not enforced).
 TARGET_MODEL_REQUESTS = 6
-# Source: SPEC.md Model and Cost (median target).
-TARGET_TOTAL_TOKENS = 15_000
+# Source: SPEC.md Model and Cost (median target). Raised from 15,000 in Task 18 (owner, 2026-12-10).
+TARGET_TOTAL_TOKENS = 45_000
 # Source: SPEC.md Model and Cost (median target, USD).
 TARGET_COST_USD = 0.01
 # Source: SPEC.md Model and Cost (median target, seconds).

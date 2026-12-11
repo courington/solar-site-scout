@@ -1,6 +1,6 @@
 """Run the eval suite and write a results file (SPEC.md, Evals).
 
-    make evals MODEL=<pydantic-ai model id>     # live: spends money, ask the owner first
+    make evals MODEL=<pydantic-ai model id> [THINKING=off|minimal|low|medium|high]   # live: spends money, ask first
 
 Cases run one at a time against the local store, stopping once the run's spend reaches the cap. Each case
 passes when every check passes. The results file (evals/results/<model>-<date>.json) holds the score, cost,
@@ -25,7 +25,7 @@ from pydantic_evals import Case, Dataset
 from pydantic_evals.reporting import EvaluationReport
 
 from evals.evaluators import CASES_PATH, CaseSpec, EvalRun, ScoutChecks, eval_run_from, load_cases
-from sitescout.agent import BudgetExceeded, model_id, run_scout
+from sitescout.agent import THINKING_LEVELS, BudgetExceeded, model_id, run_scout
 from sitescout.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +49,7 @@ async def run_cases(
     model: Model | str | None = None,
     spend_cap_usd: float | None = DEFAULT_SPEND_CAP_USD,
     spent_usd: float = 0.0,
+    thinking: str | None = None,
 ) -> tuple[EvaluationReport, dict[str, dict[str, Any]]]:
     """Run every case once, in order; returns the report and, per case, the reasons for each failed check."""
     spent = [spent_usd]
@@ -57,7 +58,7 @@ async def run_cases(
         if spend_cap_usd is not None and spent[0] >= spend_cap_usd:
             return EvalRun(answer=None, steps=[], usage=None, error=f"spend cap ${spend_cap_usd:.2f} reached")
         try:
-            run = eval_run_from(await run_scout(question, store, model=model))
+            run = eval_run_from(await run_scout(question, store, model=model, thinking=thinking))
         except BudgetExceeded as e:
             run = EvalRun(answer=None, steps=e.steps, usage=e.usage, budget_reason=e.reason)
         except Exception as e:  # a provider error fails the case, not the suite
@@ -90,7 +91,12 @@ def mean(values: list[float]) -> float | None:
 
 
 def results_record(
-    report: EvaluationReport, details: dict[str, dict[str, Any]], model: str, date: str, manifest: dict[str, Any]
+    report: EvaluationReport,
+    details: dict[str, dict[str, Any]],
+    model: str,
+    date: str,
+    manifest: dict[str, Any],
+    thinking: str | None = None,
 ) -> dict[str, Any]:
     """The results file's content: scores and aggregates only, no cell ids or per-cell values."""
     cases = []
@@ -123,6 +129,7 @@ def results_record(
     recalls = [c["recall_at_10"] for c in cases if c["recall_at_10"] is not None]
     return {
         "model": model,
+        "thinking": thinking or "default",
         "date": date,
         "sources": manifest.get("sources", {}),
         "score": {"passed": sum(c["passed"] for c in cases), "total": len(cases)},
@@ -138,15 +145,25 @@ def results_record(
     }
 
 
-def file_stem(model: str, date: str) -> str:
-    return f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}-{date}"
+def file_stem(model: str, date: str, thinking: str | None = None) -> str:
+    level = f"-thinking-{thinking}" if thinking else ""
+    return f"{re.sub(r'[^A-Za-z0-9._-]+', '_', model)}{level}-{date}"
+
+
+def free_stem(directory: Path, stem: str) -> str:
+    """The stem, or stem-2, stem-3...: a second run on the same day never overwrites the first's results."""
+    n, candidate = 1, stem
+    while (directory / f"{candidate}.json").exists():
+        n += 1
+        candidate = f"{stem}-{n}"
+    return candidate
 
 
 def markdown_summary(record: dict[str, Any]) -> str:
     score = record["score"]
     s = {k: "n/a" if v is None else v for k, v in record["summary"].items()}
     lines = [
-        f"## sitescout evals: {record['model']} ({record['date']})",
+        f"## sitescout evals: {record['model']}, thinking {record.get('thinking', 'default')} ({record['date']})",
         "",
         f"**{score['passed']} of {score['total']} cases passed.** Mean cost (USD) {s['mean_cost_usd']}, "
         f"p50 {s['p50_latency_ms']} ms, p95 {s['p95_latency_ms']} ms, mean tool calls {s['mean_tool_calls']}, "
@@ -169,6 +186,7 @@ async def main() -> None:
     parser.add_argument("--data", type=Path, default=DATA_DIR)
     parser.add_argument("--spend-cap", type=float, default=DEFAULT_SPEND_CAP_USD, help="USD for the whole run")
     parser.add_argument("--only", nargs="*", help="run only these case ids")
+    parser.add_argument("--thinking", choices=THINKING_LEVELS, help="thinking level; default: the model's own")
     args = parser.parse_args()
 
     from sitescout.observability import configure
@@ -178,11 +196,16 @@ async def main() -> None:
     manifest = json.loads((args.data / "manifest.json").read_text())
     cases = [c for c in load_cases(args.cases) if not args.only or c.id in args.only]
     today = Date.today().isoformat()
-    with logfire.span("sitescout evals", _tags=["eval"], model=args.model, cases=len(cases)):
-        report, details = await run_cases(build_dataset(cases, store), store, args.model, args.spend_cap)
-    record = results_record(report, details, model_id(args.model), today, manifest)
+    thinking = args.thinking or os.environ.get("SITESCOUT_THINKING") or None
+    with logfire.span(
+        "sitescout evals", _tags=["eval"], model=args.model, thinking=thinking or "default", cases=len(cases)
+    ):
+        report, details = await run_cases(
+            build_dataset(cases, store), store, args.model, args.spend_cap, thinking=thinking
+        )
+    record = results_record(report, details, model_id(args.model), today, manifest, thinking=thinking)
 
-    stem = file_stem(record["model"], today)
+    stem = free_stem(RESULTS_DIR, file_stem(record["model"], today, thinking))
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     (RESULTS_DIR / f"{stem}.json").write_text(json.dumps(record, indent=2) + "\n")
     (RESULTS_DIR / "details").mkdir(exist_ok=True)

@@ -119,7 +119,9 @@ async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSe
     max_slope_p90_deg: the 90th-percentile slope in degrees must be at or under this (default 5.0, the
     screening default for "flat"). min_flat_fraction: the share of the cell at or under 5 degrees, 0-1
     (default 0.6). min_south_fraction: optional share of the cell facing south (aspect 135-225 degrees,
-    slope at least 2 degrees), 0-1. Cells without terrain data are dropped and counted in dropped_no_data.
+    slope at least 2 degrees), 0-1. Flat cells have almost no such slopes, so with the flat limits any
+    min_south_fraction leaves few or no cells: for flat south-facing land, rank with the south_facing weight
+    instead. Cells without terrain data are dropped and counted in dropped_no_data.
     """
     parent = cell_set(ctx, f.cell_set_id)
     kept, no_data = ctx.deps.store.filter_terrain(
@@ -209,7 +211,7 @@ async def find_similar(ctx: RunContext[ScoutDeps], q: SimilarityQuery) -> Simila
     fragment's cosine similarity (-1..1) of SigLIP image embeddings to the reference fragment. That's visual
     likeness of the whole window, so it follows the landscape (terrain, land cover, field patterns), not one
     feature: a solar plant reference finds land like the plant's surroundings, not other solar plants. It
-    says nothing about suitability. Scores bunch between about 0.9 and 1.0, so compare them with each other, not
+    says nothing about whether the land could host solar. Scores bunch between about 0.9 and 1.0, so compare them with each other, not
     with a fixed bar. About 8% of Colorado's cells have no usable embeddings and are never returned.
     top_k: how many cells to keep, 1-50. The new set carries the scores, so rank_cells can use a similarity
     term on it and on any set filtered from it.

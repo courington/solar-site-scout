@@ -1,7 +1,7 @@
 """validator.py: the output validator re-checks an answer against the run and the store (SPEC.md, Agent and Tools).
 
-Each test builds a real run state with the tools on the fixture store, writes the answer a careful model would,
-then breaks one thing. Eastern Colorado (Lincoln + Weld) ranked by flatness gives 436U_892L, 436U_895L, 450U_899L.
+Each test builds a real run state with the tools on the fixture store, writes the answer a careful model would
+(cell ids and reasoning; the server attaches evidence and scores), then breaks one thing. Eastern Colorado (Lincoln + Weld) ranked by flatness gives 436U_892L, 436U_895L, 450U_899L.
 """
 
 from types import SimpleNamespace
@@ -13,10 +13,10 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from sitescout.agent import run_scout
-from sitescout.models import SCREENING_CAVEAT, AreaQuery, CellIds, RankRequest, SiteScoutAnswer
+from sitescout.models import SCREENING_CAVEAT, AgentAnswer, AreaQuery, CandidatePick, CellIds, RankRequest
 from sitescout.store import Store
 from sitescout.tools import ScoutDeps, describe_cells, rank_cells, resolve_area
-from sitescout.validator import check_answer, parse_constraint, validate_output
+from sitescout.validator import build_answer, check_answer, parse_constraint, validate_output
 from tests.fixtures.build_fixture_store import STORE_DIR
 
 pytestmark = [pytest.mark.anyio, pytest.mark.filterwarnings("ignore::pydantic_ai.usage.CostNotFoundWarning")]
@@ -44,15 +44,12 @@ def good_answer(ranked: dict[str, Any], **changes: Any) -> dict[str, Any]:
         },
         "candidates": [
             {
-                "rank": c["rank"],
                 "cell_id": c["evidence"]["cell_id"],
-                "score": c["score"],
                 "reasoning": (
                     f"Slope p90 of {c['evidence']['terrain']['slope_p90_deg']}° with "
                     f"{round(c['evidence']['terrain']['flat_fraction'] * 100)}% of the cell at or under 5°; "
                     f"imagery from {c['evidence']['vegetation']['imagery_date']}."
                 ),
-                "evidence": c["evidence"],
             }
             for c in ranked["cells"]
         ],
@@ -62,8 +59,8 @@ def good_answer(ranked: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return answer | changes
 
 
-def answer(data: dict[str, Any]) -> SiteScoutAnswer:
-    return SiteScoutAnswer.model_validate(data)
+def answer(data: dict[str, Any]) -> AgentAnswer:
+    return AgentAnswer.model_validate(data)
 
 
 # ---------------------------------------------------------------- a correct answer
@@ -83,49 +80,22 @@ async def test_a_correct_answer_passes_untouched(store: Store) -> None:
 
 async def test_cells_from_describe_cells_count_as_from_this_run(store: Store) -> None:
     deps, ranked = await ranked_run(store)
-    (ev,) = await describe_cells(SimpleNamespace(deps=deps), CellIds(cell_ids=["450U_902L"]))
+    await describe_cells(SimpleNamespace(deps=deps), CellIds(cell_ids=["450U_902L"]))
     data = good_answer(ranked)
-    extra = {
-        "rank": 4,
-        "cell_id": "450U_902L",
-        "score": 0.0,
-        "reasoning": "Described on request.",
-        "evidence": ev.model_dump(mode="json"),
-    }
-    data["candidates"].append(extra)
+    data["candidates"].append({"cell_id": "450U_902L", "reasoning": "Described on request."})
     assert check_answer(deps, answer(data)) == []
 
 
-# ---------------------------------------------------------------- the five failure kinds
+# ---------------------------------------------------------------- the four failure kinds
 
 
 async def test_an_id_not_from_this_run_fails(store: Store) -> None:
     deps, ranked = await ranked_run(store)
     data = good_answer(ranked)
-    stranger = await describe_cells(SimpleNamespace(deps=ScoutDeps(store=store)), CellIds(cell_ids=["416U_919L"]))
-    data["candidates"][0]["cell_id"] = "416U_919L"
-    data["candidates"][0]["evidence"] = stranger[0].model_dump(mode="json")
+    data["candidates"][0]["cell_id"] = "416U_919L"  # a real cell, but no tool returned it in this run
     (f,) = check_answer(deps, answer(data))
     assert f.kind == "unknown_id" and f.cell_id == "416U_919L"
     assert "rank_cells or describe_cells" in f.message
-
-
-async def test_changed_evidence_fails_and_names_the_field(store: Store) -> None:
-    deps, ranked = await ranked_run(store)
-    data = good_answer(ranked)
-    data["candidates"][1]["evidence"]["terrain"]["flat_fraction"] = 0.99
-    data["candidates"][1]["reasoning"] = "Flat."
-    (f,) = check_answer(deps, answer(data))
-    assert f.kind == "evidence" and f.cell_id == "436U_895L"
-    assert "terrain.flat_fraction" in f.message and "0.99" in f.message and "0.95" in f.message
-
-
-async def test_a_changed_score_fails(store: Store) -> None:
-    deps, ranked = await ranked_run(store)
-    data = good_answer(ranked)
-    data["candidates"][2]["score"] = 0.99
-    (f,) = check_answer(deps, answer(data))
-    assert f.kind == "evidence" and "score" in f.message
 
 
 async def test_a_candidate_outside_a_stated_constraint_fails(store: Store) -> None:
@@ -165,13 +135,67 @@ async def test_a_missing_caveat_fails(store: Store) -> None:
 async def test_rounded_numbers_percentages_and_constraint_values_pass(store: Store) -> None:
     deps, ranked = await ranked_run(store)
     data = good_answer(ranked)
-    ev = data["candidates"][0]["evidence"]  # 436U_892L: slope p90 2.2, flat 0.97, dev 25.0, lat 39.2
+    best = ranked["cells"][0]  # 436U_892L: slope p90 2.2, flat 0.97, dev 25.0, lat 39.2
+    ev = best["evidence"]
     data["interpretation"]["constraints"].append("dev_distance_km <= 30")
     data["candidates"][0]["reasoning"] = (
         f"Slope p90 2.2°, 97% flat, {ev['development']['dev_distance_km']:.0f} km from development (limit 30 km), "
-        f"rank {data['candidates'][0]['rank']}, score {data['candidates'][0]['score']}; cell 436U_892L at p90."
+        f"rank {best['rank']}, score {best['score']}; cell 436U_892L at p90."
     )
     assert check_answer(deps, answer(data)) == []
+
+
+# ---------------------------------------------------------------- the server attaches the numbers
+
+
+def test_the_model_writes_no_numbers_for_a_candidate() -> None:
+    assert set(CandidatePick.model_fields) == {"cell_id", "reasoning"}
+    pick = CandidatePick.model_validate({"cell_id": "436U_892L", "reasoning": "Flat.", "score": 0.99, "evidence": {}})
+    assert not hasattr(pick, "score") and not hasattr(pick, "evidence")  # anything else the model sends is dropped
+
+
+async def test_build_answer_attaches_stored_evidence_and_rank_scores(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    built = build_answer(deps, answer(good_answer(ranked)))
+    assert [(c.rank, c.cell_id, c.score) for c in built.candidates] == [
+        (r["rank"], r["evidence"]["cell_id"], r["score"]) for r in ranked["cells"]
+    ]
+    assert [c.evidence.model_dump(mode="json") for c in built.candidates] == [r["evidence"] for r in ranked["cells"]]
+    assert built.candidates[0].reasoning.startswith("Slope p90 of 2.2°")
+
+
+async def test_build_answer_orders_by_score_whatever_order_the_model_wrote(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    data = good_answer(ranked)
+    data["candidates"].reverse()
+    built = build_answer(deps, answer(data))
+    assert [c.cell_id for c in built.candidates] == ["436U_892L", "436U_895L", "450U_899L"]
+    assert [c.rank for c in built.candidates] == [1, 2, 3]
+
+
+async def test_a_described_cell_has_no_score_and_follows_the_ranked_ones(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    await describe_cells(SimpleNamespace(deps=deps), CellIds(cell_ids=["450U_902L"]))
+    data = good_answer(ranked)
+    data["candidates"].insert(0, {"cell_id": "450U_902L", "reasoning": "Described on request."})
+    last = build_answer(deps, answer(data)).candidates[-1]
+    assert (last.rank, last.cell_id, last.score) == (4, "450U_902L", None)
+
+
+async def test_a_cell_picked_twice_counts_once(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    data = good_answer(ranked)
+    data["candidates"].append({"cell_id": "436U_892L", "reasoning": "Again."})
+    assert len(build_answer(deps, answer(data)).candidates) == 3
+
+
+async def test_a_trimmed_answer_keeps_the_remaining_ranks(store: Store) -> None:
+    deps, ranked = await ranked_run(store)
+    deps.validator_trimmed = ["436U_892L"]
+    data = good_answer(ranked)
+    data["candidates"] = data["candidates"][1:]
+    built = build_answer(deps, answer(data))
+    assert [(c.rank, c.cell_id) for c in built.candidates] == [(2, "436U_895L"), (3, "450U_899L")]
 
 
 # ---------------------------------------------------------------- retry, then trim

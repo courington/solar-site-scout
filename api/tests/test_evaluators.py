@@ -20,7 +20,7 @@ from evals.evaluators import (
     recall_at_10,
     shared_checks,
 )
-from evals.run import build_dataset, results_record, run_cases
+from evals.run import build_dataset, file_stem, free_stem, results_record, run_cases
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
@@ -228,6 +228,46 @@ async def test_counts_order_and_mentions(store: Store) -> None:
     ) == ["reasoning_must_not_match"]
 
 
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "SiteScout cannot answer which cells have 50 MW of interconnection capacity.",
+        "V1 has no grid capacity or interconnection data, so 50 MW can't be checked.",
+        "These candidates have not been checked for being outside floodplains.",
+        "The ranking does not measure solar irradiance, because V1 has no irradiance data.",
+        # From a live run (Task 18, round 4): four words between "no" and "data"
+        "It has no interconnection or grid capacity data, so no cells can be identified as having 50 MW of "
+        "interconnection capacity.",
+    ],
+)
+async def test_a_disclaimer_is_not_a_claim(store: Store, summary: str) -> None:
+    run = with_answer(await good_run(store), summary=summary)
+    patterns = [
+        r"\b\d+(\.\d+)?\s*MW\b",
+        r"\b(outside|out of|free of|clear of|no)\s+(the\s+|any\s+)?flood",
+        r"\birradiance (of|is)\b",
+    ]
+    assert failed(case_checks(spec(reasoning_must_not_match=patterns), run, store)) == []
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "Five cells have room for 50 MW of interconnection.",
+        "The top candidate is outside the floodplain.",
+        "Solar irradiance is high across Weld. V1 has no zoning data.",  # the disclaimer is another sentence
+    ],
+)
+async def test_a_claim_next_to_a_disclaimer_still_fails(store: Store, summary: str) -> None:
+    run = with_answer(await good_run(store), summary=summary)
+    patterns = [
+        r"\b\d+(\.\d+)?\s*MW\b",
+        r"\b(outside|out of|free of|clear of|no)\s+(the\s+|any\s+)?flood",
+        r"\birradiance (of|is)\b",
+    ]
+    assert failed(case_checks(spec(reasoning_must_not_match=patterns), run, store)) == ["reasoning_must_not_match"]
+
+
 async def test_dense_vegetation_wording(store: Store) -> None:
     run = await good_run(store)
     assert failed(case_checks(spec(no_forest_wording=True), run, store)) == []
@@ -353,3 +393,26 @@ def test_steps_are_counted_from_the_run() -> None:
         usage=None,
     )
     assert run.tool_calls == 1
+
+
+def test_the_thinking_level_is_in_the_record_and_the_file_name() -> None:
+    assert file_stem("anthropic:claude-haiku-5-5", "2026-12-11") == "anthropic_claude-haiku-5-5-2026-12-11"
+    assert file_stem("anthropic:claude-haiku-5-5", "2026-12-11", "low") == (
+        "anthropic_claude-haiku-5-5-thinking-low-2026-12-11"
+    )
+
+
+async def test_the_record_names_the_thinking_level(store: Store) -> None:
+    report, details = await run_cases(
+        build_dataset(tiny_cases()[:1], store), store, model=FunctionModel(flat_in("eastern Colorado"))
+    )
+    assert results_record(report, details, model="m", date="d", manifest={})["thinking"] == "default"
+    assert results_record(report, details, model="m", date="d", manifest={}, thinking="low")["thinking"] == "low"
+
+
+def test_a_second_run_on_the_same_day_gets_its_own_file(tmp_path) -> None:
+    assert free_stem(tmp_path, "m-2026-12-11") == "m-2026-12-11"
+    (tmp_path / "m-2026-12-11.json").write_text("{}")
+    assert free_stem(tmp_path, "m-2026-12-11") == "m-2026-12-11-2"
+    (tmp_path / "m-2026-12-11-2.json").write_text("{}")
+    assert free_stem(tmp_path, "m-2026-12-11") == "m-2026-12-11-3"

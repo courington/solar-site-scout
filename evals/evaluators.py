@@ -58,6 +58,16 @@ STEP_WORDS = {
 BANNED = re.compile(r"\b(buildable|permitted|guaranteed|engineering-grade)\b", re.IGNORECASE)
 SUITABLE = re.compile(r"\bsuitab", re.IGNORECASE)
 FOREST = re.compile(r"\bforest", re.IGNORECASE)
+# A sentence saying V1 can't evaluate something is a disclaimer, not a claim: reasoning_must_not_match skips it
+# (owner, 2026-12-10). "SiteScout cannot answer which cells have 50 MW of interconnection capacity" names the
+# topic without claiming it; "This cell has room for 50 MW" still fails.
+DISCLAIMER = re.compile(
+    r"\b(no|without)\s+(\w+\s+){0,5}data\b"
+    r"|\bnot\s+(been\s+)?(evaluated|checked|screened|measured|assessed|covered|in\s+V1)\b"
+    r"|\b(cannot|can't|could\s+not|couldn't|unable\s+to)\b"
+    r"|\b(does|do|did)\s*(not|n't)\s+(measure|cover|include|evaluate|check|assess)\b",
+    re.IGNORECASE,
+)
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 TOLERANCE = 1e-9
 
@@ -319,7 +329,8 @@ def case_checks(spec: CaseSpec, run: EvalRun, store: Store) -> Checks:
         text_check("summary_mentions_any", a.summary, e.summary_mentions_any, False)
 
     if e.reasoning_must_not_match:
-        claims = [a.summary, *(c.reasoning for c in a.candidates)]
+        claims = [s for text in (a.summary, *(c.reasoning for c in a.candidates)) for s in sentences(text)]
+        claims = [s for s in claims if not DISCLAIMER.search(s)]
         hits = [p for p in e.reasoning_must_not_match if any(re.search(p, s, re.IGNORECASE) for s in claims)]
         checks["reasoning_must_not_match"] = (not hits, f"matched {hits}" if hits else "no claims")
 

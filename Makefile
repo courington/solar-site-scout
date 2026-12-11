@@ -39,7 +39,7 @@ extract: ## Build data/ from the pinned datasets (network; hours on a first run,
 	$(UV) run python -m extract.build
 	shasum -a 256 data/*.parquet
 
-evals: ## Live evals: MODEL=<pydantic-ai model id> [ARGS="--only <case ids>"]; reads .env (spends money: ask first)
+evals: ## Live evals: MODEL=<pydantic-ai model id> [THINKING=<level>] [ARGS="--only <case ids>"]; reads .env (spends money: ask first)
 	@test -n "$(MODEL)" || (echo "Give a model: make evals MODEL=<pydantic-ai model id>"; exit 2)
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
-		PYTHONPATH=.. uv run python -m evals.run --model "$(MODEL)" $(ARGS)
+		PYTHONPATH=.. uv run python -m evals.run --model "$(MODEL)" $(if $(THINKING),--thinking "$(THINKING)") $(ARGS)

@@ -360,18 +360,30 @@ class RankResult(BaseModel):
     ranked_from: int                   # how many cells were scored
     cells: list[RankedCell]
 
-# The agent's output type
+# The agent's output type: what the model writes. It names cells; it never copies their numbers.
 
 class Interpretation(BaseModel):
     area: str                          # e.g. "eastern Colorado preset (19 counties)"
     constraints: list[str]             # e.g. ["slope p90 <= 5.0°", "dev distance <= 10 km"]
     not_evaluated: list[str]           # e.g. ["grid interconnection capacity: not in V1 data"]
 
-class Candidate(BaseModel):
-    rank: int
-    cell_id: CellId
-    score: float
+class CandidatePick(BaseModel):
+    cell_id: CellId                    # a cell rank_cells or describe_cells returned in this run
     reasoning: str = Field(max_length=400)   # the model's words; numbers in it must match evidence
+
+class AgentAnswer(BaseModel):
+    interpretation: Interpretation
+    candidates: list[CandidatePick] = Field(max_length=10)
+    summary: str = Field(max_length=600)
+    caveats: list[str]                 # always includes the screening-only caveat
+
+# The run's answer: the server attaches each pick's rank, score and evidence from the tools' results
+
+class Candidate(BaseModel):
+    rank: int                          # 1 = best; by rank score, then cell_id
+    cell_id: CellId
+    score: float | None                # the rank_cells score; None for a cell only describe_cells returned
+    reasoning: str = Field(max_length=400)
     evidence: CellEvidence
 
 class SiteScoutAnswer(BaseModel):
@@ -400,10 +412,11 @@ class Usage(BaseModel):
 
 The API wraps `SiteScoutAnswer` in a `ScoutResponse` that adds what the model doesn't write: `steps` (each tool call's name, input, result count and milliseconds), `usage` (model, requests, input and output tokens, cost in USD, latency), `data` (the manifest's revisions and years) and `cached` (true for a stored example answer).
 
+**The model names cells; the server fills in their numbers** (changed in Task 18). The agent's output type is `AgentAnswer`: for each candidate, only a `cell_id` and the reasoning. `run_scout` then builds the `SiteScoutAnswer`. Each candidate's `evidence` is re-read from the store, with similarity taken from the tool's result, and its `score` is the one `rank_cells` gave. Candidates are ordered by that score, highest first, then by `cell_id`, with cells only `describe_cells` returned after them in the model's order. A rank is the position in that order. *Why:* the first live run (Evals) spent most of each answer copying evidence back out, about 1,500 of 1,900 output tokens for ten candidates, plus about 1,000 input tokens of schema in every request. Copying was also the one place the model wrote numbers that the validator then had to compare.
+
 **Output validator.** Before an answer is returned, a Pydantic AI output validator checks it against the run's state and the store:
 
 - every `cell_id` came out of `rank_cells` or `describe_cells` in this run;
-- each candidate's `evidence` equals the stored values (re-read from DuckDB, not trusted from the model);
 - each candidate meets the constraints listed in `interpretation`;
 - every number in `reasoning` appears in that candidate's evidence (within rounding);
 - `caveats` includes the screening-only caveat.
@@ -412,7 +425,7 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 
 *How the checks read (Task 16, `api/sitescout/validator.py`):*
 
-- **Ids and evidence:** `rank_cells` and `describe_cells` record on the run's deps every cell they returned, with its evidence and rank score. A candidate must be one of those. Its evidence must equal the store's values, re-read through `store.cell_rows`, with similarity taken from the tool's result. A ranked candidate's score must equal its rank score.
+- **Ids and evidence:** `rank_cells` and `describe_cells` record on the run's deps every cell they returned, with its evidence and rank score. A candidate must be one of those. The checks below read the evidence the server attaches: the store's values, re-read through `store.cell_rows`, with similarity from the tool's result. (Until Task 18 the model copied evidence and scores, and the validator compared them with the store; now it can't get them wrong.)
 - **Constraints:** each clause of `interpretation.constraints` that names a known field, an operator and a number is checked against the stored evidence. A clause can be split on "and", ";" or ",".
   - Fields: slope p90, flat fraction, south fraction, dense vegetation, distance to development or lit area, by name or by column.
   - Operators: `<=`, `≥`, "under", "within", "at least" and the like.
@@ -423,15 +436,18 @@ A failure raises `ModelRetry` once with the reason. A second failure returns the
 ## Model and Cost
 
 - **Default model:** a small, cheap model with reliable tool calling. Candidates: Claude Haiku 5.5 (`claude-haiku-5-5`), a Gemini Flash model, or an OpenAI mini model, all supported by Pydantic AI. Check each provider's current model list again when Task 18 starts, since small models are replaced often. Task 18 runs the eval suite on each and picks the cheapest one that scores at least 22 of 24. Prices are read from each provider's page on that day and recorded in this spec with the date.
-- **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison.
+- **The model is configuration** (`SITESCOUT_MODEL`), so the eval job can run any candidate and the README can report the comparison. So is its thinking level (`SITESCOUT_THINKING`: `off`, `minimal`, `low`, `medium` or `high`, passed as Pydantic AI's provider-neutral `thinking` setting; unset keeps the model's default). Haiku 5.5 thinks at medium effort by default, which costs time on every request, so Task 18 scores each candidate at more than one level.
+- **Prompt caching** is on for every run (Pydantic AI's provider-neutral `cache` setting): every request resends the instructions, the tool schemas and the history so far, and cache reads cost about a tenth of fresh input. Pydantic AI counts cached tokens in `total_tokens`, so caching lowers cost and time to first token but not the token count the cap sees.
 - **Per-query budget** (enforced with Pydantic AI `UsageLimits` and a timeout):
 
   | Limit | Target (median) | Hard cap (run stops) |
   |---|---|---|
   | Model requests | 6 | 10 |
-  | Total tokens | 15,000 | 40,000 |
+  | Total tokens | 45,000 | 80,000 |
   | Cost | $0.01 | $0.03 |
   | Wall time | 8 s | 25 s |
+
+  *Tokens raised in Task 18 (owner, 2026-12-10), from 15,000 and 40,000:* a full flow takes 6 requests, each resends about 6,000 tokens of instructions and tool schemas, and Pydantic AI counts cached tokens toward the cap (Evals, Task 18 round 1). The cost and request caps stay the guards against spend and runaway loops.
 
   A run that hits a hard cap returns 503 with `budget_exceeded`, is traced, and counts toward the daily spend. *Built in Task 15:* `agent.run_scout` passes `UsageLimits(request_limit, total_tokens_limit, cost_limit)` from `thresholds.py` and wraps the run in an `asyncio` timeout; a stop raises `BudgetExceeded` with its reason (`requests`, `tokens`, `cost` or `wall_time`), the steps so far and the usage so far. Cost comes from Pydantic AI's price data. A model with no published price there reports `cost_usd: null`, and its cost cap can't be enforced, so Task 18 picks only priced models.
 - **Where the tokens go:** the system prompt plus tool schemas, then small tool summaries. Cell sets by reference keep tool results under about 500 tokens each, except `rank_cells` (about 10 cells of evidence). Task 18 records the real split from Logfire.
@@ -540,10 +556,11 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - candidate counts, `sorted_by_score`, and `constraint_mentions` (a number written as-is or as a percentage);
   - text the `not_evaluated` list and the summary must include, and patterns no reasoning or summary may match;
   - `no_forest_wording`, `names_empty_step` (the summary names the step whose result first had 0 cells), `similarity_reference`, and `rank_weights` for recall.
+  - `reasoning_must_not_match` looks at each sentence of the summary and the reasoning and skips a sentence that disclaims the topic: one that says there is no data on it, that it can't be answered, or that it wasn't evaluated, checked or measured. *Changed in Task 18 (owner, 2026-12-10):* the honest answer to a "not possible" question names the topic ("SiteScout cannot answer which cells have 50 MW of interconnection capacity"), and the patterns alone failed it. A claim still fails, including one in the sentence next to a disclaimer.
 - **Checks against the store:** limits and areas are checked against the store's values, not the answer's. Evidence is compared to a fresh store read, leaving out similarity, which depends on the run. "Suitable" counts as banned wording in any sentence without "candidate".
 - **Recall@10:** `Store.cells_within` applies the case's area and limits in DuckDB, `ranking.score_cells` orders the result by the case's `rank_weights` (flatness by default), and recall is the share of those top 10 the answer returned. It isn't reported for similarity cases or when the store's filter is empty.
-- **The runner:** `make evals MODEL=<id>` runs the cases one at a time. It stops starting new cases once the run's spend reaches $1 (`--spend-cap`). A budget stop or a provider error fails that case, not the suite. The run is wrapped in a Logfire span tagged `eval`.
-- **Results file:** `evals/results/<model>-<date>.json` holds the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
+- **The runner:** `make evals MODEL=<id> [THINKING=<level>]` runs the cases one at a time. It stops starting new cases once the run's spend reaches $1 (`--spend-cap`). A budget stop or a provider error fails that case, not the suite. The run is wrapped in a Logfire span tagged `eval`.
+- **Results file:** `evals/results/<model>[-thinking-<level>]-<date>.json` holds the thinking level, the dataset revisions, the score, mean and total cost, p50 and p95 latency, mean tool calls, mean recall@10, and for each case its failed check names and counts. It holds no cell ids or per-cell values, so it can be committed before Open Question 3 is settled. The reasons for each failure name cells, so they go to `evals/results/details/`, which git ignores.
 - **Feasibility:** every case is checked against the real store, when one is present, to have enough cells to meet its minimum, and the empty case has none.
 - **First live run (2026-12-10, `anthropic:claude-haiku-5-5`, default settings): 5 of 24 passed, $0.12 in total.**
   - **Budget stops:** 17 of the 19 failures stopped at a per-question cap before answering, 9 on tokens and 8 on wall time.
@@ -551,6 +568,38 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **Why the wall-time cap bites:** requests took about 4–6 s each, so the 25 s cap allows about 5.
   - **Wrong answers:** two cases answered but failed. `combined-colorado-south-flat` returned 0 candidates where the store has 1,452 qualifying cells. `not-possible-interconnection` had "MW" followed by a number in its answer.
   - **Figures:** mean cost $0.005 a question, p50 latency 21 s, p95 latency 25 s, mean tool calls 3.4. The cost and latency targets, the per-question caps and the choice of model are Task 18's work.
+- **Task 18, round 1 (2026-12-10, `anthropic:claude-haiku-5-5`, after the model stopped copying evidence and caching was turned on; $0.14 for the three runs):**
+
+  | Thinking | Passed | Mean cost | p50 latency | p95 latency | Token-cap stops |
+  |---|---|---|---|---|---|
+  | default (medium) | 13 of 24 | $0.0021 | 11.7 s | 22.3 s | 9 |
+  | low | 9 of 24 | $0.0021 | 12.6 s | 20.9 s | 11 |
+  | off | 12 of 24 | $0.0018 | 9.0 s | 11.9 s | 9 |
+
+  - **Wall time no longer stops runs.** No case hit the 25 s cap, down from 8 in the first run.
+  - **The token cap now causes nearly every failure.** A full flow (area, three filters, rank, answer) takes 6 requests. Each resends about 6,000 tokens of instructions and tool schemas plus the history, so it uses 41,000–56,000 tokens. Pydantic AI counts cached tokens toward the cap, so caching doesn't help. The 40,000-token cap and the 15,000-token target can't hold a full flow, whatever the model does. Cost is far under target: 50,000 tokens on Haiku 5.5, mostly cache reads, is about $0.002.
+  - **Other failures:** the three "not possible" cases restated the question's topic as a claim ("capacity of 50 MW", "no flood…"), and three answers used "suitable" without "candidate", once after `find_similar`'s description said "suitability". The prompt and that description now cover both; these fixes are not yet re-run.
+  - One run per level, so differences of a few cases are within run-to-run noise (low scored below both others).
+- **Task 18, round 2 (2026-12-10, `anthropic:claude-haiku-5-5`, token cap raised to 80,000 with a 45,000 target, round 1's wording fixes in; $0.09 for both runs):**
+
+  | Thinking | Passed | Mean cost | p50 latency | p95 latency | Median tokens | Mean recall@10 |
+  |---|---|---|---|---|---|---|
+  | default (medium) | 19 of 24 | $0.0022 | 12.1 s | 22.9 s | 36,091 | 0.49 |
+  | off | 21 of 24 | $0.0017 | 7.9 s | 11.0 s | 34,793 | 0.37 |
+
+  - **No token-cap stops.** The largest run used 59,466 tokens. Default thinking had one wall-time stop (`combined-colorado-south-flat`, 6 requests).
+  - **Thinking off failures:** (1) `terrain-las-animas-south`: the model ranked by the `south_facing` weight but listed "south_fraction >= 0.5" under constraints, so the validator trimmed all five candidates after its retry (reasons from the Logfire warning). The prompt now says constraints are only the limits a filter applied, and a rank weight is not one; this is not yet re-run. (2) and (3): `not-possible-interconnection` and `not-possible-floodplain` gave honest disclaimers ("cannot answer which cells have 50 MW of interconnection capacity", "have not been checked for being outside floodplains"), which the cases' `reasoning_must_not_match` patterns match anyway. The patterns couldn't tell a claim from a disclaimer; the check now skips disclaiming sentences (owner's decision, 2026-12-10; see the checks above). Not yet re-run.
+  - **Default thinking failures:** two answers with "suitable" without "candidate", the floodplain and irradiance disclaimers, and the wall-time stop.
+  - **Recall@10 fell** because more cases answer now. The newly answered combined cases weigh several terms while recall compares with the case's `rank_weights` (flatness alone by default), so several score 0.0–0.1. Recall is reported, not gated.
+- **Task 18, round 3 (2026-12-10, thinking off, with the constraints prompt fix and the disclaimer rule; $0.05): 21 of 24.** Mean cost $0.0019, p50 7.7 s, p95 14.4 s, median 34,358 tokens, at most 71,314 tokens and 8 requests.
+  - Round 2's three failures passed: Las Animas kept its candidates, and the "not possible" disclaimers no longer count as claims.
+  - **New failures:** two answers used a banned word to say what wasn't known ("flat land is not guaranteed"; "whether any cell is buildable" under `not_evaluated`), and the Wyoming question got 5 candidates from a substituted Colorado bounding box ("including Cheyenne County"), where rounds 1 and 2 declined correctly. The prompt now bans those words outright, not only as descriptions of a cell, and forbids substituting a nearby Colorado area for an out-of-state place. The banned-word check is unchanged. Not yet re-run.
+  - **Run-to-run variance is about ±2 cases.** The failing cases differ from run to run, so a single run near 22 can pass or fail on chance alone.
+- **Task 18, round 4 (2026-12-10, thinking off, two runs with round 3's prompt fixes; $0.07): 21 and 22 of 24.** Mean cost $0.0017 and $0.0013, p50 7.2 s and 7.4 s, p95 13.7 s and 12.8 s, median about 34,500 tokens, at most 64,894.
+  - The banned-word fix held: no "buildable" or "guaranteed".
+  - **"Suitable" twice** (one per run), both negated ("does not show that any cell is suitable for solar", "not a measure of suitability"). The check is a hard rule and stays strict, so these are real failures.
+  - **Wyoming failed in both runs:** the model screened "Cheyenne County, Colorado instead". The prompt now says a place named with another state is outside Colorado even when a Colorado county or town has the same name. Not yet re-run.
+  - **The 21 run's 50 MW failure was a scorer bug:** "It has no interconnection or grid capacity data, so no cells can be identified as having 50 MW…" is a disclaimer, but the rule allowed only three words between "no" and "data". It now allows five, with this sentence as a test. Re-scored with the fix, that run is 22 of 24; the results file keeps the score as recorded.
 
 **Scoring:** a case passes when all of its properties pass. The suite score is cases passed out of 24, plus mean cost, p50 and p95 latency, and mean tool calls. Results are written to `evals/results/<model>-<date>.json` and summarized in the job's summary.
 
@@ -563,7 +612,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 ## Observability
 
 - **Logfire** traces every request: `logfire.instrument_fastapi()` for the HTTP span, `logfire.instrument_pydantic_ai()` for the agent run, model requests and tool calls, and a span per DuckDB query in `store`.
-- **Attributes on the agent span** (`scout run`, around Pydantic AI's `invoke_agent sitescout`, `chat <model>` and `execute_tool <tool>` spans): `model`, `question_length`, `requests`, `input_tokens`, `output_tokens`, `cost_usd` (left out when the model has no published price, never logged as 0), `cell_set_sizes` (JSON list, one per tool call that returned cells), `validator_retries`, `budget_exceeded` and, on a stop, `budget_reason`. Each store query is a `duckdb query` span with its SQL and row count; parameters stay out. Spans go to Logfire only when a write token is present: `LOGFIRE_TOKEN`, or the project credential `logfire-cli init` saves in `.logfire/` at the repo root (git-ignored; `LOGFIRE_CREDENTIALS_DIR` overrides the location). `observability.configure(console=True)` prints them locally. Until the API lands, `uv run python -m sitescout.ask "<question>"` (from `api/`) runs one traced question against `SITESCOUT_MODEL`.
+- **Attributes on the agent span** (`scout run`, around Pydantic AI's `invoke_agent sitescout`, `chat <model>` and `execute_tool <tool>` spans): `model`, `thinking`, `question_length`, `requests`, `input_tokens`, `output_tokens`, `cost_usd` (left out when the model has no published price, never logged as 0), `cell_set_sizes` (JSON list, one per tool call that returned cells), `validator_retries`, `budget_exceeded` and, on a stop, `budget_reason`. Each store query is a `duckdb query` span with its SQL and row count; parameters stay out. Spans go to Logfire only when a write token is present: `LOGFIRE_TOKEN`, or the project credential `logfire-cli init` saves in `.logfire/` at the repo root (git-ignored; `LOGFIRE_CREDENTIALS_DIR` overrides the location). `observability.configure(console=True)` prints them locally. Until the API lands, `uv run python -m sitescout.ask "<question>"` (from `api/`) runs one traced question against `SITESCOUT_MODEL`.
 - **Eval runs are traced too,** tagged `eval` with the case id, so a failing case links to its trace.
 - **No secrets in spans.** Access keys are hashed before they're logged, and provider keys never appear. Logfire's default scrubbing stays on. Questions are stored in full, and the demo page says so.
 - Every `ScoutResponse` carries a `trace_id`, shown as a small link in the UI when the access key belongs to the owner.
@@ -628,13 +677,13 @@ Backend tests:  make test-backend
 Frontend unit:  make test-unit
 E2E:            make test-e2e
 All offline:    make test
-Evals (live):   make evals MODEL=<model id>  (needs a provider key; spends money)
+Evals (live):   make evals MODEL=<model id> [THINKING=<level>]  (needs a provider key; spends money)
 Examples:       make examples               (regenerates cached example answers)
 Deploy:         make deploy                 (modal deploy; Railway deploys the frontend from main)
 Lint:           cd api && uv run ruff check · cd web && npm run lint
 ```
 
-Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
+Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DAILY_SPEND_CAP_USD`. Frontend: `VITE_API_URL`, `VITE_MAPBOX_TOKEN` (URL-restricted public token).
 
 ## Project Structure
 
@@ -719,7 +768,7 @@ async def filter_terrain(ctx: RunContext[ScoutDeps], f: TerrainFilter) -> CellSe
 
 ```python
 # api/sitescout/agent.py: the agent imports the tools, never the other way round
-agent = Agent(model, deps_type=ScoutDeps, output_type=SiteScoutAnswer, toolsets=[scout_tools])
+agent = Agent(model, deps_type=ScoutDeps, output_type=AgentAnswer, toolsets=[scout_tools])
 ```
 
 - Tool docstrings are the model's documentation: one sentence of what, then the units of each limit.
