@@ -674,22 +674,25 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 ## Task 27: README, architecture diagram, demo GIF and manual check 3
 
-**Description:** The README sections in the spec: architecture diagram, 60-second demo GIF recorded on the deployed site, model and cost table from `evals/results/`, evals, data and licenses, and the Limitations word for word. Do Manual check 3 (similarity) and record it.
+**Description:** The README sections in the spec: architecture diagram, 60-second demo (mp4 and GIF) recorded on the deployed site, model and cost table from `evals/results/`, evals, data and licenses, and the Limitations word for word. Do Manual check 3 (similarity) and record it.
 
 **Acceptance criteria:**
-- [ ] Every README section in the spec is present; Limitations matches the spec exactly
-- [ ] The cost table is generated from the committed results files, not typed by hand
+- [x] Every README section in the spec is present; Limitations matches the spec exactly (`api/tests/test_readme.py`)
+- [x] The cost table is generated from the committed results files, not typed by hand (`make readme-table`)
 - [ ] Manual check 3 recorded in the spec
+- [x] Demo recorded by `make demo` (the `record-demo` skill): `docs/demo.mp4`, `.gif`, `.vtt` and `demo-transcript.md` (2026-12-11)
 
 **Verification:**
-- [ ] Manual check: README renders on GitHub with the diagram and GIF; all links resolve
+- [x] Manual check: README renders on GitHub with the diagram and GIF; all links resolve (2026-12-11, on the `claude/demo-video` branch: both images load, 17 external links answer 200, every relative link exists)
 
 **Dependencies:** Checkpoint 7
 
 **Files likely touched:**
 - `README.md`
 - `docs/architecture.svg`
-- `docs/demo.gif`
+- `evals/readme_table.py`, `api/tests/test_readme.py`
+- `docs/demo.mp4`, `docs/demo.gif`, `docs/demo.vtt`, `docs/demo-transcript.md`
+- `web/demo/record.ts`, `.claude/skills/record-demo/SKILL.md`
 - `SPEC.md`
 
 **Estimated scope:** Small

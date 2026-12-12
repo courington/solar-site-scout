@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" width="1000" height="540" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="title">sitescout architecture</title>
+  <desc id="desc">Major TOM datasets on Hugging Face are extracted once into a Parquet and DuckDB store in a Modal Volume. At request time the Vue and Mapbox page on Railway calls FastAPI on Modal, which runs a Pydantic AI agent whose typed tools read the store. Logfire traces the backend, Supabase holds usage and access keys, and GitHub Actions gates merges on committed eval results.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #374151; stroke-width: 1.5; }
+      .core { fill: #eef2ff; stroke: #3730a3; stroke-width: 1.75; }
+      .side { fill: #f9fafb; stroke: #9ca3af; stroke-width: 1.25; }
+      .h { font-size: 15px; font-weight: 600; fill: #111827; }
+      .t { font-size: 12.5px; fill: #374151; }
+      .m { font-size: 12px; fill: #6b7280; }
+      .band { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; fill: #6b7280; }
+      .flow { stroke: #374151; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+      .aux { stroke: #6b7280; stroke-width: 1.25; fill: none; stroke-dasharray: 5 4; marker-end: url(#arrow-muted); }
+      code, .c { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; fill: #374151; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1000" height="540" fill="#ffffff"/>
+
+  <!-- Build time -->
+  <text class="band" x="30" y="30">BUILD TIME · ONCE, OFFLINE</text>
+  <line x1="30" y1="40" x2="970" y2="40" stroke="#e5e7eb"/>
+
+  <rect class="box" x="30" y="56" width="270" height="92" rx="10"/>
+  <text class="h" x="46" y="82">Major TOM on Hugging Face</text>
+  <text class="t" x="46" y="104">Core-DEM · Core-VIIRS-Nighttime-Light</text>
+  <text class="t" x="46" y="122">Core-S2L2A · Core-S2RGB-SigLIP</text>
+  <text class="m" x="46" y="140">pinned revisions, terabytes in all</text>
+
+  <rect class="box" x="365" y="56" width="270" height="92" rx="10"/>
+  <text class="h" x="381" y="82">One-time extraction</text>
+  <text class="c" x="381" y="104">api/extract/ · make extract</text>
+  <text class="t" x="381" y="122">range reads of Colorado's rows only</text>
+  <text class="m" x="381" y="140">resumable, byte-identical reruns</text>
+
+  <rect class="box" x="700" y="56" width="270" height="92" rx="10"/>
+  <text class="h" x="716" y="82">Colorado store</text>
+  <text class="t" x="716" y="104">Parquet + DuckDB, about 98 MB</text>
+  <text class="t" x="716" y="122">2,676 cells · lit blocks · embeddings</text>
+  <text class="m" x="716" y="140">read-only Modal Volume</text>
+
+  <path class="flow" d="M300,102 L363,102"/>
+  <path class="flow" d="M635,102 L698,102"/>
+
+  <!-- Request time -->
+  <text class="band" x="30" y="196">REQUEST TIME</text>
+  <line x1="30" y1="206" x2="970" y2="206" stroke="#e5e7eb"/>
+
+  <rect class="box" x="30" y="232" width="215" height="124" rx="10"/>
+  <text class="h" x="46" y="258">Vue + Mapbox</text>
+  <text class="t" x="46" y="280">static site on Railway</text>
+  <text class="t" x="46" y="298">map, candidates, evidence</text>
+  <text class="t" x="46" y="316">card, steps, usage, caveat</text>
+  <text class="m" x="46" y="340">examples load without a model</text>
+
+  <rect class="box" x="300" y="232" width="215" height="124" rx="10"/>
+  <text class="h" x="316" y="258">FastAPI on Modal</text>
+  <text class="c" x="316" y="280">/scout /examples /cells</text>
+  <text class="t" x="316" y="300">access key, daily spend cap,</text>
+  <text class="t" x="316" y="318">hourly limit per address</text>
+  <text class="m" x="316" y="340">refused questions never run</text>
+
+  <rect class="core" x="570" y="232" width="400" height="124" rx="10"/>
+  <text class="h" x="586" y="258">Pydantic AI agent · Claude Haiku 5.5</text>
+  <text class="t" x="586" y="280">typed tools pass cell sets by id, never cell lists:</text>
+  <text class="c" x="586" y="298">resolve_area filter_terrain filter_vegetation</text>
+  <text class="c" x="586" y="314">filter_development find_similar rank_cells …</text>
+  <text class="t" x="586" y="336">output validator re-checks every number against the store;</text>
+  <text class="t" x="586" y="352">hard caps on requests, tokens, cost and time</text>
+
+  <path class="flow" d="M245,282 L298,282"/>
+  <path class="flow" d="M298,308 L247,308"/>
+  <text class="m" x="250" y="274">question</text>
+  <text class="m" x="252" y="324">answer</text>
+  <path class="flow" d="M515,294 L568,294"/>
+
+  <path class="flow" d="M835,148 L835,230"/>
+  <text class="m" x="843" y="186">tools read it</text>
+  <text class="m" x="843" y="202">(DuckDB, numpy)</text>
+
+  <!-- Alongside -->
+  <text class="band" x="30" y="404">ALONGSIDE</text>
+  <line x1="30" y1="414" x2="970" y2="414" stroke="#e5e7eb"/>
+
+  <rect class="side" x="300" y="432" width="215" height="84" rx="10"/>
+  <text class="h" x="316" y="458">Supabase Postgres</text>
+  <text class="t" x="316" y="480">usage and access keys only,</text>
+  <text class="t" x="316" y="498">never cell data</text>
+
+  <rect class="side" x="570" y="432" width="185" height="84" rx="10"/>
+  <text class="h" x="586" y="458">Logfire</text>
+  <text class="t" x="586" y="480">every run traced: tool</text>
+  <text class="t" x="586" y="498">spans, tokens, cost</text>
+
+  <rect class="side" x="785" y="432" width="185" height="84" rx="10"/>
+  <text class="h" x="801" y="458">GitHub Actions</text>
+  <text class="t" x="801" y="480">tests, and the eval gate</text>
+  <text class="t" x="801" y="498">over committed results</text>
+
+  <path class="aux" d="M407,356 L407,430"/>
+  <path class="aux" d="M662,356 L662,430"/>
+  <path class="aux" d="M877,356 L877,430"/>
+  <text class="m" x="869" y="382" text-anchor="end">make evals: 24 cases,</text>
+  <text class="m" x="869" y="398" text-anchor="end">results file committed</text>
+</svg>

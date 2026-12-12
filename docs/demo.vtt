@@ -1,0 +1,31 @@
+WEBVTT
+
+00:00:00.200 --> 00:00:04.006
+sitescout screens Colorado for utility-scale solar candidates, one ~10 km cell at a time.
+
+00:00:04.006 --> 00:00:09.210
+Ask in plain English.
+
+00:00:09.210 --> 00:00:12.386
+A Pydantic AI agent answers with typed tools over a local store of Major TOM data.
+
+00:00:12.386 --> 00:00:16.290
+The agent picks the area, filters on slope, vegetation and nearby development, then ranks. (Sped up.)
+
+00:00:16.290 --> 00:00:21.831
+First, how the question was read: the area, each constraint, and what was not evaluated.
+
+00:00:21.831 --> 00:00:27.134
+Candidates on the map and in the list, ranked by a relative score. It isn’t a probability.
+
+00:00:27.134 --> 00:00:36.433
+The top cell’s evidence card: terrain, nighttime light, vegetation and the terms of its score.
+
+00:00:36.433 --> 00:00:43.845
+The steps: each tool the agent called and how many cells it kept.
+
+00:00:43.845 --> 00:00:48.278
+The usage line: what this question cost, how long it took, and the model.
+
+00:00:48.278 --> 00:00:52.795
+Screening only: not an engineering, permitting or interconnection assessment.
