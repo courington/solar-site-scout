@@ -19,9 +19,10 @@ doesn't use. The backend stays on Modal
    | Source → Wait for CI | on | a push deploys only after CI, e2e tests included, has passed |
    | Build → Watch Paths | `/web/**` | patterns are from the repo root even with a root directory; backend changes don't rebuild the page |
    | Deploy → Healthcheck Path | `/` | |
-   | Networking → Generate Domain | | the site's origin, for example `https://sitescout-production.up.railway.app` |
+   | Networking → Generate Domain | target port `8080` | the site's origin: `https://solar-site-scout-production.up.railway.app` |
 
-   The builder may still read "Railpack" in Settings; the build log says "Using detected Dockerfile!" when the root
+   Don't add the variables Railway suggests from the repo's `.env.example` files: they're the backend's, and some
+   are secrets. The builder may still read "Railpack" in Settings; the build log says "Using detected Dockerfile!" when the root
    directory is right.
 2. **Mapbox token.** In Mapbox, create a public token with only the default public scopes, restricted by URL to
    that origin. A token restricted to the deployed domain doesn't work on localhost, so keep the local one in

@@ -880,7 +880,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **Cold start:** 9.3 s to the first `/health` after the deploy, with no container running. That covers the container start, the imports and opening the store.
   - **Warm:** 0.30–0.42 s for `/health`, 0.5 s for `/examples` (28 KB), and 1.1 s for `/cells.geojson` (814 KB). The server spans take 2–90 ms; the rest is the network.
   - Logfire shows the deployed app's spans, and `GET /examples` makes no model call.
-- **CORS** isn't set yet: the browser origin is the Railway URL, which the Railway task creates. That task adds it. *Task 26 adds the mechanism (below); the origin goes in once the Railway service exists.*
+- **CORS** isn't set yet: the browser origin is the Railway URL, which the Railway task creates. That task adds it. *Task 26 adds it (below), for the Railway domain.*
 
 *Checkpoint 6 (2026-12-11), live against the deployed backend from one machine, $0.0091 in all:*
 
@@ -906,7 +906,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - Methods `GET` and `POST`; request headers `Content-Type` and `X-Access-Key`; no credentials; preflights cached for 10 minutes.
   - `Retry-After` is exposed, because a browser hides it from a cross-origin page otherwise, and the 429 notice needs it.
   - `serve()` and `dev()` read the origins from `SITESCOUT_CORS_ORIGINS`, comma-separated. A malformed origin, a path or a wildcard stops startup instead of being skipped.
-  - On Modal, `CORS_ORIGINS` in `api/deploy/modal_app.py` sets that variable in the image. It's empty until the Railway service exists.
+  - On Modal, `CORS_ORIGINS` in `api/deploy/modal_app.py` sets that variable in the image: `https://solar-site-scout-production.up.railway.app`, the domain Railway generated on 2026-12-11.
 - **The Railway image:** `node:26-alpine` builds the page with the `VITE_` variables as build arguments; Railway passes service variables to arguments of the same name. The build stops without `VITE_API_URL`.
   - `caddy:2-alpine` serves `dist/` on Railway's `PORT`. Hashed assets are cached for a year and the page is revalidated on every load. Unknown paths serve `index.html`.
   - Caddy adds `nosniff`, `X-Frame-Options: DENY`, a strict referrer policy and a permissions policy, and drops its `Server` header. There's no content security policy yet: Mapbox needs `blob:` workers and its own hosts, and a wrong policy breaks the map silently.

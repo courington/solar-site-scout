@@ -31,7 +31,7 @@ MAX_CONCURRENT = 20
 REQUEST_TIMEOUT_S = 90
 SCALEDOWN_S = 300
 # The frontend's origins (Task 26): the Railway site. Not secret; a browser on any other origin is refused.
-CORS_ORIGINS: tuple[str, ...] = ()
+CORS_ORIGINS: tuple[str, ...] = ("https://solar-site-scout-production.up.railway.app",)
 
 API_DIR = Path(__file__).resolve().parents[1]
 
