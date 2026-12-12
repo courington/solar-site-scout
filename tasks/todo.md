@@ -683,7 +683,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 - [x] Demo recorded by `make demo` (the `record-demo` skill): `docs/demo.mp4`, `.gif`, `.vtt` and `demo-transcript.md` (2026-12-11)
 
 **Verification:**
-- [ ] Manual check: README renders on GitHub with the diagram and GIF; all links resolve
+- [x] Manual check: README renders on GitHub with the diagram and GIF; all links resolve (2026-12-11, on the `claude/demo-video` branch: both images load, 17 external links answer 200, every relative link exists)
 
 **Dependencies:** Checkpoint 7
 
