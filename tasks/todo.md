@@ -648,7 +648,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Acceptance criteria:**
 - [ ] The three e2e flows in the spec pass in CI without a Mapbox token
 - [ ] The deployed site talks to the Modal backend; the Mapbox token works only on the deployed domain
-- [ ] Success criterion 8 checked on the deployed site
+- [x] Success criterion 8 checked on the deployed site
 
 **Verification:**
 - [x] Tests pass: `make test-e2e`

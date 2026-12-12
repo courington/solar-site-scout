@@ -37,7 +37,9 @@ doesn't use. The backend stays on Modal
    | `VITE_LOGFIRE_URL` | optional: the Logfire project's URL, for the trace link on keyed answers |
 
 4. **CORS on the backend.** Put the origin from step 1 in `CORS_ORIGINS` in `api/deploy/modal_app.py`, then
-   `make deploy`. Without it the browser refuses the backend's answers, and the page shows "The sitescout server
+   `make deploy`. A container started before the deploy can keep serving the old version while requests keep it
+   warm: check `modal container list` and stop any that started before the deploy with
+   `modal container stop --yes <id>`. Without the origin the browser refuses the backend's answers, and the page shows "The sitescout server
    could not be reached."
 
 ## Checking a deploy

@@ -920,6 +920,17 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - Assets came with `max-age=31536000, immutable`, the page with `no-cache`, and a deep link with 200.
 - The console showed only that deliberate 422.
 
+*Deployed (2026-12-11), with the owner:* the page at https://solar-site-scout-production.up.railway.app, the backend at `https://courington--sitescout.us-east.modal.run`.
+- **Railway:** the owner created the project and service. The settings in `docs/deploy-railway.md` and `VITE_API_URL` were set from the dashboard; the owner added `VITE_MAPBOX_TOKEN` and `VITE_LOGFIRE_URL`. The first build, of `main` before PR 31, failed: there was no root directory or Dockerfile yet. The build of PR 31's merge used the Dockerfile and went live.
+  - Railway offered the repo's `.env.example` variables, the backend's secrets among them, as suggestions. Seven were added to the frontend service, then deleted by the owner; only the three `VITE_` variables remain. The Dockerfile reads only those, so none reached the bundle.
+- **Modal:** `make upload-data` sent the store and the regenerated examples, and `make deploy` deployed version 2 with the Railway origin in CORS.
+  - A container started a minute before the deploy kept serving the old version, without CORS and with the old examples, for over 10 minutes: polling it every 15 s kept it warm. `modal container stop --yes <id>` (ids from `modal container list`) ended it, and the next container ran version 2. After a deploy, check that the containers started after it.
+- **Checked on the deployed site,** with no live question, so nothing was spent:
+  - A preflight from the Railway origin gets 200 with `X-Access-Key` allowed. Another origin gets 400 with no allow-origin. `/examples` exposes `Retry-After`, and every ranked example candidate has its terms.
+  - The page loads with the Mapbox map and the four examples. The flagship example opens with its interpretation, 10 candidates on the map and in the list, the evidence card with three term bars, the steps, the usage line, the caveat, the attributions and the access-key field. The console has no errors. That covers success criterion 8.
+  - **Not met yet:** the Mapbox token isn't URL-restricted. Mapbox answered 200 for it with a referrer of `example.com` and with none. The owner restricts it to the Railway domain in Mapbox; the bundle needn't change.
+  - **Not done yet:** the flagship question asked live on the deployed site (Task 26's manual check). It spends about $0.003, so it waits for the owner.
+
 ## Tech Stack
 
 - **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies. uvicorn serves the app locally (`make dev`; dev group only, owner-approved 2026-12-11).
