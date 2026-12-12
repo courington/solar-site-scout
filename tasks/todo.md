@@ -646,13 +646,13 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** Playwright tests against mocked `/examples` and `/scout`: an example loads, a question runs, a 429 is handled. Add `make test-e2e` and the CI step. Deploy the static build to Railway with `VITE_API_URL` and the URL-restricted Mapbox token, and allow the Railway origin in the backend's CORS settings (it has none yet; Task 21). **Ask first** before the first Railway deploy.
 
 **Acceptance criteria:**
-- [ ] The three e2e flows in the spec pass in CI without a Mapbox token
-- [ ] The deployed site talks to the Modal backend; the Mapbox token works only on the deployed domain
-- [ ] Success criterion 8 checked on the deployed site
+- [x] The three e2e flows in the spec pass in CI without a Mapbox token
+- [x] The deployed site talks to the Modal backend; the Mapbox token works only on the deployed domain
+- [x] Success criterion 8 checked on the deployed site
 
 **Verification:**
 - [x] Tests pass: `make test-e2e`
-- [ ] Manual check: flagship question on the deployed site
+- [x] Manual check: flagship question on the deployed site
 
 **Dependencies:** Tasks 21, 25
 

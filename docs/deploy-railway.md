@@ -37,7 +37,9 @@ doesn't use. The backend stays on Modal
    | `VITE_LOGFIRE_URL` | optional: the Logfire project's URL, for the trace link on keyed answers |
 
 4. **CORS on the backend.** Put the origin from step 1 in `CORS_ORIGINS` in `api/deploy/modal_app.py`, then
-   `make deploy`. Without it the browser refuses the backend's answers, and the page shows "The sitescout server
+   `make deploy`. A container started before the deploy can keep serving the old version while requests keep it
+   warm: check `modal container list` and stop any that started before the deploy with
+   `modal container stop --yes <id>`. Without the origin the browser refuses the backend's answers, and the page shows "The sitescout server
    could not be reached."
 
 ## Checking a deploy
@@ -45,8 +47,9 @@ doesn't use. The backend stays on Modal
 - The page loads with the map, and the example buttons appear (that's `/examples` answering across origins).
 - An example opens at once, labelled "Example answer (cached)", with the map filled.
 - The browser console has no CORS or Mapbox errors.
-- Opening the same page from another origin (or with the token on localhost) shows the map's "token was refused"
-  note: the URL restriction works.
+- The URL restriction works: a vector tile, for example
+  `https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/0/0/0.mvt?access_token=…`, answers 403 with another
+  `Referer` and 200 with the site's. Check a tile rather than the style URL, which Mapbox may answer from its cache.
 
 ## What the container does
 

@@ -920,6 +920,24 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - Assets came with `max-age=31536000, immutable`, the page with `no-cache`, and a deep link with 200.
 - The console showed only that deliberate 422.
 
+*Deployed (2026-12-11), with the owner:* the page at https://solar-site-scout-production.up.railway.app, the backend at `https://courington--sitescout.us-east.modal.run`.
+- **Railway:** the owner created the project and service. The settings in `docs/deploy-railway.md` and `VITE_API_URL` were set from the dashboard; the owner added `VITE_MAPBOX_TOKEN` and `VITE_LOGFIRE_URL`. The first build, of `main` before PR 31, failed: there was no root directory or Dockerfile yet. The build of PR 31's merge used the Dockerfile and went live.
+  - Railway offered the repo's `.env.example` variables, the backend's secrets among them, as suggestions. Seven were added to the frontend service, then deleted by the owner; only the three `VITE_` variables remain. The Dockerfile reads only those, so none reached the bundle.
+- **Modal:** `make upload-data` sent the store and the regenerated examples, and `make deploy` deployed version 2 with the Railway origin in CORS.
+  - A container started a minute before the deploy kept serving the old version, without CORS and with the old examples, for over 10 minutes: polling it every 15 s kept it warm. `modal container stop --yes <id>` (ids from `modal container list`) ended it, and the next container ran version 2. After a deploy, check that the containers started after it.
+- **Checked on the deployed site,** with no live question, so nothing was spent:
+  - A preflight from the Railway origin gets 200 with `X-Access-Key` allowed. Another origin gets 400 with no allow-origin. `/examples` exposes `Retry-After`, and every ranked example candidate has its terms.
+  - The page loads with the Mapbox map and the four examples. The flagship example opens with its interpretation, 10 candidates on the map and in the list, the evidence card with three term bars, the steps, the usage line, the caveat, the attributions and the access-key field. The console has no errors. That covers success criterion 8.
+  - **Mapbox token:** at first it wasn't URL-restricted: Mapbox answered 200 for it with a referrer of `example.com` and with none. The owner then restricted it to the Railway domain in Mapbox, with no rebuild.
+    - A vector tile now answers 403 with a referrer of `example.com` and 200 with the site's.
+    - The style URL still answered 200 to both, probably from Mapbox's cache, so check a tile, not the style.
+    - The live page drew the map with all 15 Mapbox requests succeeding, and the console had no errors.
+- **Live flagship question** (Task 26's manual check, owner-approved): asked through the deployed page without a key, after the backend had scaled to zero.
+  - The examples took a cold start to appear; the question itself answered in about 16 s in the browser.
+  - The answer: $0.0026 and 13.4 s on the server with Haiku 5.5. It showed the interpretation (eastern Colorado, 996 cells, four constraints), 10 candidates on the map and in the list, and five caveats. Its five steps ran from `resolve_area` (996 cells) to `rank_cells` (10), the same chain as the stored example.
+  - Candidate 1's card ("Sedgwick") had three term bars. There was no cached label and no trace link (no key), and the console had no errors.
+  - The run is logged in `scout_runs` and counts toward the visitors' daily cap.
+
 ## Tech Stack
 
 - **Backend (`api/`):** Python 3.12, FastAPI, Pydantic v2, **Pydantic AI**, **pydantic-evals**, **DuckDB**, **pyarrow**, numpy, **logfire**, httpx; uv for dependencies. uvicorn serves the app locally (`make dev`; dev group only, owner-approved 2026-12-11).
