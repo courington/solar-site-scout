@@ -8,11 +8,16 @@ logged to scout_runs.
 serve() is the deployed app: it configures Logfire, opens the store at SITESCOUT_DATA_DIR or the repo's data/, and
 refuses to start without spend control. dev() is what `make dev` runs: the same, with spend control only when
 Supabase is configured.
+
+CORS is off unless SITESCOUT_CORS_ORIGINS names the page's origins (the Railway site, Task 26). Local runs need none:
+Vite passes the API paths to the backend, so the page calls its own origin.
 """
 
 import json
 import os
+import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -20,6 +25,7 @@ from typing import Any, Literal
 
 import logfire
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from opentelemetry import trace
 from pydantic import BaseModel, Field
@@ -148,12 +154,41 @@ def load_examples(path: Path) -> list[Example]:
     return [e.model_copy(update={"response": e.response.model_copy(update={"cached": True})}) for e in examples]
 
 
+# An origin as a browser sends it: scheme and host, an optional port, no path. No wildcards.
+ORIGIN_PATTERN = re.compile(r"https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?")
+
+
+def cors_origins(value: str | None) -> list[str]:
+    """The origins in a comma-separated SITESCOUT_CORS_ORIGINS. A malformed one stops startup rather than being skipped."""
+    origins = [o.strip().rstrip("/").lower() for o in (value or "").split(",") if o.strip()]
+    for origin in origins:
+        if not ORIGIN_PATTERN.fullmatch(origin):
+            raise ValueError(f"SITESCOUT_CORS_ORIGINS: {origin!r} isn't an origin like https://example.com")
+    return origins
+
+
+def add_cors(app: FastAPI, origins: Sequence[str]) -> None:
+    """Let the page at these origins call the API. No cookies cross: the only credential is X-Access-Key."""
+    if not origins:
+        return
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(origins),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-Access-Key"],
+        expose_headers=["Retry-After"],  # the page reads it to say when to ask again
+        allow_credentials=False,
+        max_age=600,
+    )
+
+
 def create_app(
     store: Store | None = None,
     data_dir: Path = DATA_DIR,
     model: Model | str | None = None,
     thinking: str | None = None,
     limits: Limits | None = None,
+    origins: Sequence[str] = (),
 ) -> FastAPI:
     store = store or Store(data_dir)
     manifest = json.loads((store.data_dir / "manifest.json").read_text())
@@ -162,6 +197,7 @@ def create_app(
 
     app = FastAPI(title="sitescout", summary="First-pass desk screening for utility-scale solar in Colorado.")
     logfire.instrument_fastapi(app)
+    add_cors(app, origins)
 
     def model_name() -> str | None:
         m = model or os.environ.get("SITESCOUT_MODEL")
@@ -292,4 +328,8 @@ def _configured(limits_required: bool) -> FastAPI:
 
     configure()
     data_dir = Path(os.environ.get("SITESCOUT_DATA_DIR") or DATA_DIR)
-    return create_app(data_dir=data_dir, limits=limits_from_env(required=limits_required))
+    return create_app(
+        data_dir=data_dir,
+        limits=limits_from_env(required=limits_required),
+        origins=cors_origins(os.environ.get("SITESCOUT_CORS_ORIGINS")),
+    )

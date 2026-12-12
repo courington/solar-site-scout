@@ -880,7 +880,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - **Cold start:** 9.3 s to the first `/health` after the deploy, with no container running. That covers the container start, the imports and opening the store.
   - **Warm:** 0.30–0.42 s for `/health`, 0.5 s for `/examples` (28 KB), and 1.1 s for `/cells.geojson` (814 KB). The server spans take 2–90 ms; the rest is the network.
   - Logfire shows the deployed app's spans, and `GET /examples` makes no model call.
-- **CORS** isn't set yet: the browser origin is the Railway URL, which the Railway task creates. That task adds it.
+- **CORS** isn't set yet: the browser origin is the Railway URL, which the Railway task creates. That task adds it. *Task 26 adds the mechanism (below); the origin goes in once the Railway service exists.*
 
 *Checkpoint 6 (2026-12-11), live against the deployed backend from one machine, $0.0091 in all:*
 
@@ -894,6 +894,31 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - With one synthetic $3.00 row in the visitors' pool, a question got 503 `daily_cap_reached`, with `Retry-After` set to UTC midnight. `/examples` still answered 200.
   - The synthetic row was then deleted.
 - **What's left in `scout_runs`:** the six real runs, all `ok`, one of them keyed, totalling $0.0091.
+
+*Built in Task 26 (`web/e2e/`, `web/Dockerfile`, `web/Caddyfile`, `web/railway.json`, `docs/deploy-railway.md`):*
+
+- **End-to-end tests:** Playwright 1.66 in headless Chromium, against the production build served by `vite preview`.
+  - Each test answers `/examples` and `/scout` itself, with the unit tests' synthetic fixtures. Any other API request is refused and fails the test, so nothing reaches a backend.
+  - The build gets empty `VITE_MAPBOX_TOKEN`, `VITE_API_URL` and `VITE_LOGFIRE_URL`. Variables already set win over `.env` files, so a token in `web/.env.local` can't reach it, and the map shows its "unavailable" note.
+  - The three flows: an example opens with its candidate and evidence card, and no `/scout` call; a question sent with Enter shows the interpretation, steps and usage; a 429 shows "Hourly limit reached" with the wait, and an example still opens.
+  - `make test-e2e` runs them (the first time, `cd web && npx playwright install --only-shell chromium`). CI's `web` job runs them after the build and keeps the report when they fail. They're not part of `make test`, which stays fast and needs no browser.
+- **CORS:** `create_app(origins=…)` adds Starlette's `CORSMiddleware` for exactly those origins; with none, there's no CORS at all.
+  - Methods `GET` and `POST`; request headers `Content-Type` and `X-Access-Key`; no credentials; preflights cached for 10 minutes.
+  - `Retry-After` is exposed, because a browser hides it from a cross-origin page otherwise, and the 429 notice needs it.
+  - `serve()` and `dev()` read the origins from `SITESCOUT_CORS_ORIGINS`, comma-separated. A malformed origin, a path or a wildcard stops startup instead of being skipped.
+  - On Modal, `CORS_ORIGINS` in `api/deploy/modal_app.py` sets that variable in the image. It's empty until the Railway service exists.
+- **The Railway image:** `node:26-alpine` builds the page with the `VITE_` variables as build arguments; Railway passes service variables to arguments of the same name. The build stops without `VITE_API_URL`.
+  - `caddy:2-alpine` serves `dist/` on Railway's `PORT`. Hashed assets are cached for a year and the page is revalidated on every load. Unknown paths serve `index.html`.
+  - Caddy adds `nosniff`, `X-Frame-Options: DENY`, a strict referrer policy and a permissions policy, and drops its `Server` header. There's no content security policy yet: Mapbox needs `blob:` workers and its own hosts, and a wrong policy breaks the map silently.
+  - `.dockerignore` keeps `.env` files out, so a local token can't be baked in.
+  - `web/railway.json` selects the Dockerfile, rebuilds only for changes under `web/`, and health-checks `/`.
+- **Setup and checks** are in `docs/deploy-railway.md`: the service with root directory `/web`, the generated domain, a Mapbox token restricted to it, the three variables, then the origin in `CORS_ORIGINS` and `make deploy`.
+
+*Checked locally (2026-12-11), nothing deployed:* the image built at 90 MB, and a build without `VITE_API_URL` stopped with its message. The container served the page on :8081 against `make dev`'s backend on :8000, with `SITESCOUT_CORS_ORIGINS=http://localhost:8081`.
+- The four examples loaded across origins, the flagship opened with its 10 candidates, and the map drew with the owner's token.
+- A 9-character question got its 422 back across origins.
+- Assets came with `max-age=31536000, immutable`, the page with `no-cache`, and a deep link with 200.
+- The console showed only that deliberate 422.
 
 ## Tech Stack
 
@@ -923,7 +948,7 @@ Deploy:         make deploy                 (modal deploy; Railway deploys the f
 Lint:           cd api && uv run ruff check · cd web && npm run lint
 ```
 
-Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` (keys the IP hash), `DAILY_SPEND_CAP_USD`. Frontend, in `web/.env.example`: `VITE_API_URL` (empty in development, where Vite passes the API paths to :8000) and `VITE_MAPBOX_TOKEN` (URL-restricted public token).
+Env vars, all backend-only and listed in `.env.example`: `SITESCOUT_MODEL`, `SITESCOUT_THINKING` (optional), `SITESCOUT_DATA_DIR` (optional: the store directory, if not `data/`), the provider key for that model, `LOGFIRE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `IP_HASH_SECRET` (keys the IP hash), `DAILY_SPEND_CAP_USD`. Frontend, in `web/.env.example`: `VITE_API_URL` (empty in development, where Vite passes the API paths to :8000), `VITE_MAPBOX_TOKEN` (URL-restricted public token) and `VITE_LOGFIRE_URL` (optional: the trace link). Backend, set in the Modal image rather than `.env`: `SITESCOUT_CORS_ORIGINS`.
 
 ## Project Structure
 

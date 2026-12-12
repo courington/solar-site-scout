@@ -651,7 +651,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 - [ ] Success criterion 8 checked on the deployed site
 
 **Verification:**
-- [ ] Tests pass: `make test-e2e`
+- [x] Tests pass: `make test-e2e`
 - [ ] Manual check: flagship question on the deployed site
 
 **Dependencies:** Tasks 21, 25
