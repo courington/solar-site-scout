@@ -624,12 +624,12 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Description:** The collapsible steps list (tool, inputs, cells kept), the usage line ("$0.006 · 6.4 s · Haiku 5.5"), the always-visible caveat and attributions with license links, the "Have an access key?" field (stored in `sessionStorage`) and the owner-only trace link.
 
 **Acceptance criteria:**
-- [ ] The caveat and attributions are visible on every results state, including cached examples and errors
-- [ ] The access key persists for the tab session only
-- [ ] A 429 shows the rate-limit message, and the examples stay usable
+- [x] The caveat and attributions are visible on every results state, including cached examples and errors
+- [x] The access key persists for the tab session only
+- [x] A 429 shows the rate-limit message, and the examples stay usable
 
 **Verification:**
-- [ ] Tests pass: `make test-unit` (`scoutStore.spec.ts`)
+- [x] Tests pass: `make test-unit` (`scoutStore.spec.ts`)
 
 **Dependencies:** Task 24
 

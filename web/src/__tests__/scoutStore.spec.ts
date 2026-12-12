@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ACCESS_KEY_HEADER, ApiError, createApi, parseRetryAfter, type Api } from '../lib/api'
-import { setApi, useScoutStore } from '../stores/scout'
+import { ACCESS_KEY_STORAGE, setApi, useScoutStore } from '../stores/scout'
 import { anExample, aResponse } from './fixtures'
 
 const QUESTION = 'Flat, unforested land within 15 km of a lit area in Weld County'
@@ -25,6 +25,7 @@ let fetchMock: FetchMock
 let previous: Api
 
 beforeEach(() => {
+  vi.stubGlobal('sessionStorage', memoryStorage()) // each test is a fresh tab
   setActivePinia(createPinia())
   fetchMock = vi.fn<typeof fetch>()
   previous = setApi(createApi({ baseUrl: 'http://api.test/', fetch: fetchMock }))
@@ -32,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setApi(previous)
+  vi.unstubAllGlobals()
 })
 
 describe('the access key', () => {
@@ -262,5 +264,122 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter(null)).toBeNull()
     expect(parseRetryAfter('Wed, 21 Oct 2026 07:28:00 GMT')).toBeNull()
     expect(parseRetryAfter('-1')).toBeNull()
+  })
+})
+
+/** An in-memory sessionStorage, as one browser tab has. */
+function memoryStorage(): Storage {
+  const items = new Map<string, string>()
+  return {
+    get length() {
+      return items.size
+    },
+    clear: () => items.clear(),
+    getItem: (k) => items.get(k) ?? null,
+    key: (i) => [...items.keys()][i] ?? null,
+    removeItem: (k) => void items.delete(k),
+    setItem: (k, v) => void items.set(k, String(v)),
+  }
+}
+
+describe('the access key in the tab session', () => {
+  let storage: Storage
+
+  beforeEach(() => {
+    storage = memoryStorage()
+    vi.stubGlobal('sessionStorage', storage)
+  })
+
+  it('is kept in sessionStorage and read back by a new page in the same tab', async () => {
+    useScoutStore().setAccessKey('  ssk_test-key  ')
+    expect(storage.getItem(ACCESS_KEY_STORAGE)).toBe('ssk_test-key')
+
+    setActivePinia(createPinia()) // a reload: a fresh store, the same tab
+    const store = useScoutStore()
+    expect(store.hasAccessKey).toBe(true)
+
+    fetchMock.mockResolvedValueOnce(json(aResponse()))
+    store.question = QUESTION
+    await store.ask()
+    expect(sentHeaders(fetchMock).get(ACCESS_KEY_HEADER)).toBe('ssk_test-key')
+    expect(store.askedWithKey).toBe(true)
+  })
+
+  it('is removed when cleared', () => {
+    const store = useScoutStore()
+    store.setAccessKey('ssk_test-key')
+    store.setAccessKey('')
+
+    expect(storage.getItem(ACCESS_KEY_STORAGE)).toBeNull()
+    setActivePinia(createPinia())
+    expect(useScoutStore().hasAccessKey).toBe(false)
+  })
+
+  it('is never put in localStorage', () => {
+    const local = memoryStorage()
+    vi.stubGlobal('localStorage', local)
+    useScoutStore().setAccessKey('ssk_test-key')
+    expect(local.length).toBe(0)
+  })
+
+  it('still works for the page when storage refuses it', async () => {
+    vi.stubGlobal('sessionStorage', {
+      ...memoryStorage(),
+      getItem: () => {
+        throw new DOMException('denied', 'SecurityError')
+      },
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError')
+      },
+    })
+    const store = useScoutStore()
+    expect(store.hasAccessKey).toBe(false)
+
+    store.setAccessKey('ssk_test-key')
+    fetchMock.mockResolvedValueOnce(json(aResponse()))
+    store.question = QUESTION
+    await store.ask()
+    expect(sentHeaders(fetchMock).get(ACCESS_KEY_HEADER)).toBe('ssk_test-key')
+  })
+
+  it('marks an answer asked without a key, and an example, as not keyed', async () => {
+    const store = useScoutStore()
+    fetchMock.mockResolvedValueOnce(json(aResponse()))
+    store.question = QUESTION
+    await store.ask()
+    expect(store.askedWithKey).toBe(false)
+
+    store.setAccessKey('ssk_test-key')
+    fetchMock.mockResolvedValueOnce(json(aResponse()))
+    await store.ask()
+    expect(store.askedWithKey).toBe(true)
+    store.showExample(anExample())
+    expect(store.askedWithKey).toBe(false)
+  })
+})
+
+describe('a rate-limited question', () => {
+  it('keeps the code and the wait, and leaves the examples usable', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json([anExample()]))
+      .mockResolvedValueOnce(
+        json({ error: 'rate_limited', reason: null, message: "That's 5 live questions this hour.", steps: [], usage: null }, 429, {
+          'Retry-After': '720',
+        }),
+      )
+    const store = useScoutStore()
+    await store.loadExamples()
+    store.question = QUESTION
+
+    await store.ask()
+
+    expect(store.status).toBe('error')
+    expect(store.error?.code).toBe('rate_limited')
+    expect(store.error?.retryAfterS).toBe(720)
+    expect(store.examples).toHaveLength(1)
+    store.showExample(store.examples[0]!)
+    expect(store.status).toBe('done')
+    expect(store.error).toBeNull()
+    expect(store.isCached).toBe(true)
   })
 })

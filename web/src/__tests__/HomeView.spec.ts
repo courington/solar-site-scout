@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 import { ApiError, type Api, type ScoutResponse } from '../lib/api'
 import { CAVEAT, SOURCES } from '../lib/copy'
-import { setApi } from '../stores/scout'
+import { ACCESS_KEY_STORAGE, setApi } from '../stores/scout'
 import HomeView from '../views/HomeView.vue'
 import { anExample, aResponse } from './fixtures'
 
@@ -32,6 +32,21 @@ function install(api: FakeApi): FakeApi {
   return api
 }
 
+function expectCaveatAndAttributions(wrapper: VueWrapper): void {
+  expect(wrapper.get('.caveat').text()).toBe(CAVEAT)
+  const links = wrapper.findAll('.attribution a').map((a) => a.attributes('href'))
+  for (const source of SOURCES) {
+    expect(links).toContain(source.url)
+    expect(links).toContain(source.licenseUrl)
+  }
+}
+
+async function ask(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get('textarea').setValue(QUESTION)
+  await wrapper.get('.question-box form').trigger('submit')
+  await flushPromises()
+}
+
 async function mountHome() {
   const wrapper = mount(HomeView, { global: { plugins: [pinia] } })
   await flushPromises()
@@ -42,6 +57,8 @@ beforeEach(() => {
   pinia = createPinia()
   setActivePinia(pinia)
   vi.stubEnv('VITE_MAPBOX_TOKEN', '')
+  vi.stubEnv('VITE_LOGFIRE_URL', '')
+  sessionStorage.clear()
 })
 
 afterEach(() => {
@@ -123,19 +140,115 @@ describe('HomeView', () => {
     expect(wrapper.findAll('button.example')).toHaveLength(1)
   })
 
-  it('shows the error and keeps the examples usable', async () => {
-    const limited = new ApiError(429, 'Five questions an hour without an access key.', null, 3553)
+  it('shows the rate-limit message, with the caveat, and keeps the examples usable', async () => {
+    const message = "That's 5 live questions this hour from one address without an access key."
+    const limited = new ApiError(
+      429,
+      message,
+      { error: 'rate_limited', reason: null, message, steps: [], usage: null },
+      3553,
+    )
     install(fakeApi({ scout: vi.fn<Api['scout']>().mockRejectedValue(limited) }))
     const wrapper = await mountHome()
 
-    await wrapper.get('textarea').setValue(QUESTION)
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
+    await ask(wrapper)
 
-    expect(wrapper.get('[role="alert"]').text()).toBe('Five questions an hour without an access key.')
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.text()).toContain('Hourly limit reached')
+    expect(alert.text()).toContain(message)
+    expect(alert.text()).toContain('You can ask again in 1 h.')
+    expect(alert.text()).toContain('An access key raises the limit.')
+    expectCaveatAndAttributions(wrapper)
     await wrapper.get('button.example').trigger('click')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Example answer (cached)')
+    expectCaveatAndAttributions(wrapper)
+  })
+
+  it('shows the steps and usage so far when a question stops at a cap', async () => {
+    const answer = aResponse()
+    const stopped = new ApiError(503, 'The question stopped at its requests cap before an answer was ready.', {
+      error: 'budget_exceeded',
+      reason: 'requests',
+      message: 'The question stopped at its requests cap before an answer was ready.',
+      steps: answer.steps,
+      usage: answer.usage,
+    })
+    install(fakeApi({ scout: vi.fn<Api['scout']>().mockRejectedValue(stopped) }))
+    const wrapper = await mountHome()
+
+    await ask(wrapper)
+
+    const alert = wrapper.get('[role="alert"]')
+    expect(alert.get('.steps summary').text()).toBe('Steps: 1 tool call')
+    expect(alert.text()).toContain('So far: $0.006 · 6.4 s · Haiku 5.5')
+  })
+
+  it('lists the steps, collapsed, and the usage line under an answer', async () => {
+    install(fakeApi({ scout: vi.fn<Api['scout']>().mockResolvedValue(aResponse()) }))
+    const wrapper = await mountHome()
+
+    await ask(wrapper)
+
+    const steps = wrapper.get('.results .steps')
+    expect(steps.attributes('open')).toBeUndefined()
+    expect(steps.get('summary').text()).toBe('Steps: 1 tool call')
+    expect(steps.get('li .tool').text()).toBe('resolve_area')
+    expect(steps.get('li .kept').text()).toBe('812 cells')
+    expect(steps.get('li .input').text()).toBe('kind region · name eastern Colorado')
+    expect(wrapper.get('.usage').text()).toBe('$0.006 · 6.4 s · Haiku 5.5')
+  })
+
+  it('marks a cached example\'s usage as the stored run\'s', async () => {
+    install(fakeApi())
+    const wrapper = await mountHome()
+    await wrapper.get('button.example').trigger('click')
+
+    expect(wrapper.get('.usage').text()).toBe('Stored run: $0.006 · 6.4 s · Haiku 5.5')
+    expect(wrapper.find('.usage a').exists()).toBe(false)
+  })
+
+  it('keeps an access key for the tab and sends it with the question', async () => {
+    const api = install(fakeApi({ scout: vi.fn<Api['scout']>().mockResolvedValue(aResponse()) }))
+    const wrapper = await mountHome()
+
+    await wrapper.get('.access-key input').setValue('ssk_test-key')
+    await wrapper.get('.access-key form').trigger('submit')
+    expect(sessionStorage.getItem(ACCESS_KEY_STORAGE)).toBe('ssk_test-key')
+    expect(wrapper.get('.access-key').text()).toContain('An access key is set for this tab.')
+    expect(wrapper.get('.access-key').text()).not.toContain('ssk_test-key')
+
+    await ask(wrapper)
+    expect(api.scout).toHaveBeenCalledWith(QUESTION, 'ssk_test-key')
+
+    await wrapper.get('.access-key button').trigger('click')
+    expect(sessionStorage.getItem(ACCESS_KEY_STORAGE)).toBeNull()
+    expect(wrapper.find('.access-key input').exists()).toBe(true)
+  })
+
+  it('links a keyed live answer to its trace only when a Logfire project is set', async () => {
+    vi.stubEnv('VITE_LOGFIRE_URL', 'https://logfire-us.pydantic.dev/someone/sitescout')
+    sessionStorage.setItem(ACCESS_KEY_STORAGE, 'ssk_test-key')
+    install(fakeApi({ scout: vi.fn<Api['scout']>().mockResolvedValue(aResponse()) }))
+    const wrapper = await mountHome()
+
+    await ask(wrapper)
+    expect(wrapper.get('.usage a').attributes('href')).toBe(
+      'https://logfire-us.pydantic.dev/someone/sitescout?q=trace_id%3D%270123456789abcdef0123456789abcdef%27',
+    )
+
+    await wrapper.get('.access-key button').trigger('click') // cleared after asking: the answer was still keyed
+    expect(wrapper.find('.usage a').exists()).toBe(true)
+  })
+
+  it('shows no trace link to a visitor without a key', async () => {
+    vi.stubEnv('VITE_LOGFIRE_URL', 'https://logfire-us.pydantic.dev/someone/sitescout')
+    install(fakeApi({ scout: vi.fn<Api['scout']>().mockResolvedValue(aResponse()) }))
+    const wrapper = await mountHome()
+
+    await ask(wrapper)
+    expect(wrapper.get('.usage').text()).toBe('$0.006 · 6.4 s · Haiku 5.5')
+    expect(wrapper.find('.usage a').exists()).toBe(false)
   })
 
   it('reads the question first, then opens a candidate\'s card from the list', async () => {
@@ -157,19 +270,13 @@ describe('HomeView', () => {
   })
 
   it('shows the caveat and every attribution before and after an answer', async () => {
-    install(fakeApi())
+    install(fakeApi({ scout: vi.fn<Api['scout']>().mockResolvedValue(aResponse()) }))
     const wrapper = await mountHome()
 
-    const check = () => {
-      expect(wrapper.get('.caveat').text()).toBe(CAVEAT)
-      const links = wrapper.findAll('.attribution a').map((a) => a.attributes('href'))
-      for (const source of SOURCES) {
-        expect(links).toContain(source.url)
-        expect(links).toContain(source.licenseUrl)
-      }
-    }
-    check()
+    expectCaveatAndAttributions(wrapper)
     await wrapper.get('button.example').trigger('click')
-    check()
+    expectCaveatAndAttributions(wrapper)
+    await ask(wrapper)
+    expectCaveatAndAttributions(wrapper)
   })
 })
