@@ -3,15 +3,20 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import AccessKeySource from '../components/AccessKey.vue?raw'
 import CandidateListSource from '../components/CandidateList.vue?raw'
+import ErrorNoticeSource from '../components/ErrorNotice.vue?raw'
 import CandidateList from '../components/CandidateList.vue'
 import EvidenceCardSource from '../components/EvidenceCard.vue?raw'
 import EvidenceCard from '../components/EvidenceCard.vue'
 import InterpretationSource from '../components/Interpretation.vue?raw'
 import Interpretation from '../components/Interpretation.vue'
 import ScoutMapSource from '../components/ScoutMap.vue?raw'
+import StepListSource from '../components/StepList.vue?raw'
+import UsageLineSource from '../components/UsageLine.vue?raw'
 import type { CellEvidence } from '../lib/api'
 import { NO_DATA } from '../lib/format'
+import ErrorsSource from '../lib/errors.ts?raw'
 import PaletteSource from '../lib/palette.ts?raw'
 import { useScoutStore } from '../stores/scout'
 import { aCandidate, anExample } from './fixtures'
@@ -161,7 +166,12 @@ describe('wording and color in the result components', () => {
       'CandidateList.vue': CandidateListSource,
       'EvidenceCard.vue': EvidenceCardSource,
       'ScoutMap.vue': ScoutMapSource,
+      'StepList.vue': StepListSource,
+      'UsageLine.vue': UsageLineSource,
+      'ErrorNotice.vue': ErrorNoticeSource,
+      'AccessKey.vue': AccessKeySource,
       'palette.ts': PaletteSource,
+      'errors.ts': ErrorsSource,
     }).map(([name, source]) => [name, withoutComments(source)]),
   )
 

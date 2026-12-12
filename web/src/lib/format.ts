@@ -1,7 +1,7 @@
 // Units, rounding and wording for everything the page shows. Pure: no Vue, no I/O.
 // Metric throughout, because the data is metric (SPEC.md, Frontend Behavior); an imperial toggle is deferred.
 
-import type { RankTerm, Season, Usage } from './api'
+import type { RankTerm, Season, Step, Usage } from './api'
 
 export const NO_DATA = 'no data'
 
@@ -136,4 +136,47 @@ const TERM_LABELS: Record<RankTerm, string> = {
 /** A rank term's name as the evidence card shows it. */
 export function termLabel(term: RankTerm): string {
   return TERM_LABELS[term]
+}
+
+/** A Retry-After wait as people say it: "45 s", "12 min", "3 h 5 min". Rounded up, so it's never too soon. */
+export function wait(seconds: number): string {
+  const s = Math.max(1, Math.ceil(seconds))
+  if (s < 60) return `${s} s`
+  const min = Math.ceil(s / 60)
+  if (min < 60) return `${min} min`
+  const h = Math.floor(min / 60)
+  const rest = min % 60
+  return rest === 0 ? `${h} h` : `${h} h ${rest} min`
+}
+
+function inputValue(value: unknown): string {
+  if (typeof value === 'number') return number(value, 3).replace('-', '−')
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(inputValue).join(', ')
+  if (value !== null && typeof value === 'object') {
+    return Object.entries(value)
+      .map(([k, v]) => `${k} ${inputValue(v)}`)
+      .join(', ')
+  }
+  return String(value)
+}
+
+/** A tool call's inputs as one line: "cell_set_id s1 · max_slope_p90_deg 5 · min_flat_fraction 0.6". */
+export function stepInput(input: Record<string, unknown>): string {
+  const parts = Object.entries(input)
+    .filter(([, v]) => v !== null && v !== undefined)
+    .map(([k, v]) => `${k} ${inputValue(v)}`)
+  return parts.length > 0 ? parts.join(' · ') : 'no inputs'
+}
+
+/** A tool call's time: whole milliseconds under a second ("27 ms"), then as `seconds` gives it. */
+export function stepTime(ms: number): string {
+  if (!Number.isFinite(ms)) return NO_DATA
+  return ms < 999.5 ? `${Math.round(ms)} ms` : seconds(ms)
+}
+
+/** How many cells a tool call kept ("817 cells", "1 cell"); empty for a call that returns no cells. */
+export function stepResult(step: Step): string {
+  if (step.result_count === null) return ''
+  return step.result_count === 1 ? '1 cell' : `${number(step.result_count, 0)} cells`
 }

@@ -1,5 +1,6 @@
 // useScoutStore: the page's one store (SPEC.md, Frontend Behavior). It holds the question, the answer
 // on show (live or a cached example), the examples, the access key and which cell is selected or hovered.
+// The access key lives in sessionStorage, so it lasts for the tab and goes when the tab closes.
 
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
@@ -20,6 +21,35 @@ import {
 
 export type Status = 'idle' | 'running' | 'done' | 'error'
 
+export const ACCESS_KEY_STORAGE = 'sitescout.accessKey'
+
+/** The tab's sessionStorage, or null where there is none or it refuses (a sandboxed frame, some private modes). */
+function tabStorage(): Storage | null {
+  try {
+    return globalThis.sessionStorage ?? null
+  } catch {
+    return null
+  }
+}
+
+function storedAccessKey(): string {
+  try {
+    return tabStorage()?.getItem(ACCESS_KEY_STORAGE)?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function storeAccessKey(key: string): void {
+  try {
+    const storage = tabStorage()
+    if (key) storage?.setItem(ACCESS_KEY_STORAGE, key)
+    else storage?.removeItem(ACCESS_KEY_STORAGE)
+  } catch {
+    // Storage full or refused: the key still works in memory for this page.
+  }
+}
+
 let client: Api = defaultApi
 
 /** Swap the API client, for tests. Returns the one it replaced. */
@@ -39,7 +69,8 @@ export const useScoutStore = defineStore('scout', () => {
   const examplesError = shallowRef<ApiError | null>(null)
   const cellGrid = shallowRef<CellFeatureCollection | null>(null) // every cell's footprint, for the map
   const cellGridError = shallowRef<ApiError | null>(null)
-  const accessKey = ref('') // kept in memory; Task 25 keeps it for the tab session
+  const accessKey = ref(storedAccessKey())
+  const askedWithKey = ref(false) // whether the live answer on show was asked with an access key
   const selectedCellId = ref<string | null>(null)
   const inspected = shallowRef<CellResponse | null>(null) // a cell opened from the map that isn't a candidate
   const inspectedError = shallowRef<ApiError | null>(null)
@@ -75,6 +106,7 @@ export const useScoutStore = defineStore('scout', () => {
     hoveredCellId.value = null
     inspected.value = null
     inspectedError.value = null
+    askedWithKey.value = false
   }
 
   async function loadExamples(): Promise<void> {
@@ -112,6 +144,7 @@ export const useScoutStore = defineStore('scout', () => {
     const mine = generation
     status.value = 'running'
     startedAt.value = Date.now()
+    askedWithKey.value = hasAccessKey.value
     try {
       const answer = await client.scout(trimmed.value, accessKey.value)
       if (mine !== generation) return
@@ -126,8 +159,10 @@ export const useScoutStore = defineStore('scout', () => {
     }
   }
 
+  /** Set the access key for this tab; an empty or blank key clears it. */
   function setAccessKey(key: string): void {
     accessKey.value = key.trim()
+    storeAccessKey(accessKey.value)
   }
 
   /** Open a cell's evidence card. A candidate's evidence is in the answer; any other cell is looked up. */
@@ -160,6 +195,7 @@ export const useScoutStore = defineStore('scout', () => {
     cellGrid,
     cellGridError,
     accessKey,
+    askedWithKey,
     selectedCellId,
     hoveredCellId,
     inspected,

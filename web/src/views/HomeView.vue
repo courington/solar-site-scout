@@ -1,15 +1,20 @@
 <script setup lang="ts">
 // The one page: the question and results in a left panel, the map filling the rest (SPEC.md, Frontend Behavior).
-// An answer reads top to bottom: how the question was read, the summary, the candidates, then the open card.
+// An answer reads top to bottom: how the question was read, the summary, the candidates, the open card,
+// the answer's caveats, then the steps and the usage line. The caveat and attributions show in every state.
 
 import { nextTick, onMounted, ref, watch } from 'vue'
 
+import AccessKey from '../components/AccessKey.vue'
 import Attribution from '../components/Attribution.vue'
 import CandidateList from '../components/CandidateList.vue'
+import ErrorNotice from '../components/ErrorNotice.vue'
 import EvidenceCard from '../components/EvidenceCard.vue'
 import Interpretation from '../components/Interpretation.vue'
 import QuestionBox from '../components/QuestionBox.vue'
 import ScoutMap from '../components/ScoutMap.vue'
+import StepList from '../components/StepList.vue'
+import UsageLine from '../components/UsageLine.vue'
 import { useScoutStore } from '../stores/scout'
 
 const store = useScoutStore()
@@ -42,14 +47,13 @@ watch(
       </header>
 
       <QuestionBox />
+      <AccessKey />
 
-      <p
+      <ErrorNotice
         v-if="store.status === 'error' && store.error"
-        class="error"
-        role="alert"
-      >
-        {{ store.error.message }}
-      </p>
+        :error="store.error"
+        :has-key="store.hasAccessKey"
+      />
 
       <section
         v-if="store.response"
@@ -100,6 +104,13 @@ watch(
             {{ caveat }}
           </li>
         </ul>
+        <StepList :steps="store.response.steps" />
+        <UsageLine
+          :usage="store.response.usage"
+          :cached="store.isCached"
+          :trace-id="store.response.trace_id"
+          :show-trace="store.askedWithKey"
+        />
       </section>
 
       <EvidenceCard

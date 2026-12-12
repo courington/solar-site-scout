@@ -590,7 +590,7 @@ Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad ques
 - **`useScoutStore`** holds:
   - The question and the run's status (`idle`, `running`, `done` or `error`), with the start time for the spinner.
   - The answer on show and the error, if any.
-  - The examples, the access key (in memory until Task 25), and the selected and hovered cell.
+  - The examples, the access key (kept in `sessionStorage` from Task 25), and the selected and hovered cell.
   - Rules: a question outside 10–500 characters isn't sent, and a second can't start while one runs. An example picked while a live question runs replaces it, and the live answer is dropped when it arrives. An error leaves the examples usable.
 - **Development:** `VITE_API_URL` stays empty in development. Vite passes `/scout`, `/examples`, `/cells` and `/health` to the backend on :8000, so local runs need no CORS. A deployed build sets `VITE_API_URL` to the Modal URL (Task 26).
 - **Tooling:** TypeScript 6.0, because typescript-eslint doesn't support 7 yet. vue-tsc type-checks; ESLint runs eslint-plugin-vue with typescript-eslint's type-checked rules; Vitest runs the unit tests. Node 26, from `web/.nvmrc`.
@@ -650,6 +650,34 @@ Statuses: 401 for a malformed, unknown or expired access key, 422 for a bad ques
 *Manual check (2026-12-11):* `make dev` against the full store, with the owner's Mapbox token.
 - **Flagship example:** 10 candidates filled from dark to light blue with their numbers. Hovering row 1 outlined its cell. Hovering cell 3 on the map highlighted its row, and clicking it opened "Candidate 3: Lincoln" with three term bars and its evidence.
 - **Weld example:** the map fitted to Weld's 10 candidates. Clicking cell 5 on the map scrolled its card into view, with one term bar (near a lit area, the only weight used). Clicking a non-candidate cell opened its card with "Not a candidate in this answer" and a winter snow-risk note.
+- The console had no errors.
+
+*Built in Task 25 (`StepList.vue`, `UsageLine.vue`, `ErrorNotice.vue`, `AccessKey.vue`, `lib/errors.ts`, `lib/trace.ts`):*
+
+- **Steps:** under each answer, after its caveats, a list collapsed to "Steps: 5 tool calls". Each call shows the tool's name, the cells it kept ("817 cells"), its time ("27 ms" under a second) and its inputs on one line ("cell_set_id s1 · max_slope_p90_deg 5 · min_flat_fraction 0.6"). A call the model got back with an error shows the message it was sent.
+- **Usage line:** "$0.006 · 6.4 s · Haiku 5.5" under the steps. A cached example's reads "Stored run: …", because opening it costs nothing.
+- **Errors:** a failed question shows a title, the backend's message and what to do next (`lib/errors.ts`). Every refusal points to the examples, which stay usable.
+  - 429 `rate_limited`: "Hourly limit reached", with the wait from `Retry-After` rounded up ("You can ask again in 12 min."). Without a key set, it adds "An access key raises the limit."
+  - 503 `daily_cap_reached`: live questions resume at midnight UTC, with the wait.
+  - 401 `invalid_access_key`: check the key, or clear it.
+  - 503 `budget_exceeded`: also lists the steps taken and the usage so far, which the error carries.
+  - 503 `limits_unavailable`, 502 `provider_error` and `model_error`, a server that can't be reached and a 422 each get their own title.
+- **Access key:** "Have an access key?" under the question box. The key goes in `sessionStorage` (`sitescout.accessKey`), so it lasts through reloads in that tab and goes when the tab closes. It is never put in `localStorage` or shown back: the field says only "An access key is set for this tab", with a button to clear it. Storage that refuses (some private modes) leaves the key working in memory for the page.
+- **Trace link:** a "trace" link at the end of the usage line opens the answer's trace in Logfire (`?q=trace_id='…'` on the project URL).
+  - It shows only on a live answer asked with an access key, and only when the build sets `VITE_LOGFIRE_URL` to the project's URL (https only). Without it, there's no link.
+  - *Proposed in Task 25:* the spec says "when the access key belongs to the owner", but the backend can't tell an owner's key from any other, so every key holder sees the link. The Logfire project is private, so the link opens only for its members. Marking the owner's key would need a backend change and is deferred.
+- **Caveat and attributions** stay in every state, an error and an answer included (`Attribution.vue`, from Task 23).
+- **Tests:**
+  - `scoutStore.spec.ts`: the key kept in `sessionStorage` and read back after a reload, cleared, never in `localStorage`, and working when storage refuses. A 429 keeps its code and wait, and an example still opens after it.
+  - `notices.spec.ts`: the wait, step and error wording, and the trace URL, which refuses a malformed id and a non-https project URL.
+  - `HomeView.spec.ts`: the rate-limit message with the caveat and examples, a budget stop's steps, the steps and usage under an answer, the key field, and the trace link with and without a key.
+  - The wording and hue scan covers the new components and `lib/errors.ts`.
+
+*Manual check (2026-12-11):* `make dev` against the full store, without a live question, so nothing was spent.
+- **Flagship example:** "Steps: 5 tool calls" opened to `resolve_area` (996 cells, 27 ms) through `rank_cells` (10 cells), with each call's inputs. The usage line read "Stored run: $0.0018 · 10.9 s · Haiku 5.5".
+- **Access key:** a made-up key was kept through a reload, was in neither `localStorage` nor the page's text, and was gone after "Clear key".
+- **Rate limit:** with `/scout` answering a 429 (`Retry-After: 1500`) inside the page, the notice read "Hourly limit reached … You can ask again in 25 min." All four examples stayed, and one opened in the notice's place with the caveat still shown.
+- The trace link wasn't checked live: it needs a keyed question against a backend with Supabase.
 - The console had no errors.
 
 ## Evals
@@ -760,7 +788,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - **Attributes on the agent span** (`scout run`, around Pydantic AI's `invoke_agent sitescout`, `chat <model>` and `execute_tool <tool>` spans): `model`, `thinking`, `question_length`, `requests`, `input_tokens`, `output_tokens`, `cost_usd` (left out when the model has no published price, never logged as 0), `cell_set_sizes` (JSON list, one per tool call that returned cells), `validator_retries`, `budget_exceeded` and, on a stop, `budget_reason`. Each store query is a `duckdb query` span with its SQL and row count; parameters stay out. Spans go to Logfire only when a write token is present: `LOGFIRE_TOKEN`, or the project credential `logfire-cli init` saves in `.logfire/` at the repo root (git-ignored; `LOGFIRE_CREDENTIALS_DIR` overrides the location). `observability.configure(console=True)` prints them locally. Until the API lands, `uv run python -m sitescout.ask "<question>"` (from `api/`) runs one traced question against `SITESCOUT_MODEL`.
 - **Eval runs are traced too,** tagged `eval` with the case id, so a failing case links to its trace.
 - **No secrets in spans.** Access keys are hashed before they're logged, and provider keys never appear. Logfire's default scrubbing stays on, with extra patterns for the caller's address (`net.peer.ip`, client address, `X-Forwarded-For`) and access keys (`observability.SCRUB_PATTERNS`). Questions are stored in full, and the demo page says so.
-- Every `ScoutResponse` carries a `trace_id`, shown as a small link in the UI when the access key belongs to the owner.
+- Every `ScoutResponse` carries a `trace_id`, shown as a small link in the UI when the access key belongs to the owner. *Task 25 shows it to any key holder, when `VITE_LOGFIRE_URL` is set; the backend can't yet tell the owner's key apart (see Frontend Behavior).*
 
 ## Deployment and Spend Control
 
