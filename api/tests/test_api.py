@@ -17,7 +17,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from sitescout.agent import model_id
-from sitescout.api import PROVIDER_ATTEMPTS, ScoutResponse, create_app, data_sources
+from sitescout.api import PROVIDER_ATTEMPTS, ScoutResponse, cors_origins, create_app, data_sources
 from sitescout.models import RankTerm
 from sitescout.store import Store
 from tests.fixtures.build_fixture_store import STORE_DIR
@@ -204,3 +204,58 @@ def test_a_second_provider_failure_gets_502_without_the_providers_message() -> N
     body = r.json()
     assert body["error"] == "provider_error" and "overloaded" not in json.dumps(body)
     assert len(calls) == PROVIDER_ATTEMPTS
+
+
+# ---------------------------------------------------------------- CORS (Task 26)
+
+SITE = "https://sitescout.example.app"
+
+
+def cors_client(origins: list[str]) -> TestClient:
+    return TestClient(create_app(store=Store(STORE_DIR), model=FunctionModel(no_model), origins=origins))
+
+
+def test_cors_is_off_without_origins() -> None:
+    response = client().get("/health", headers={"Origin": SITE})
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_the_site_may_call_the_api_and_read_retry_after() -> None:
+    api = cors_client([SITE])
+
+    preflight = api.options(
+        "/scout",
+        headers={
+            "Origin": SITE,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-access-key",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == SITE
+    allowed = {h.strip().lower() for h in preflight.headers["access-control-allow-headers"].split(",")}
+    assert {"content-type", "x-access-key"} <= allowed
+    assert "access-control-allow-credentials" not in preflight.headers
+
+    response = api.get("/health", headers={"Origin": SITE})
+    assert response.headers["access-control-allow-origin"] == SITE
+    assert response.headers["access-control-expose-headers"] == "Retry-After"
+
+
+def test_another_origin_is_refused() -> None:
+    api = cors_client([SITE])
+    preflight = api.options(
+        "/scout", headers={"Origin": "https://elsewhere.example", "Access-Control-Request-Method": "POST"}
+    )
+    assert preflight.status_code == 400
+    response = api.get("/health", headers={"Origin": "https://elsewhere.example"})
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_origins_are_read_strictly() -> None:
+    assert cors_origins(None) == []
+    assert cors_origins("") == []
+    assert cors_origins(f" {SITE}/ , http://localhost:4173") == [SITE, "http://localhost:4173"]
+    for bad in ["*", "sitescout.example.app", "https://sitescout.example.app/path", "https://*.up.railway.app"]:
+        with pytest.raises(ValueError, match="isn't an origin"):
+            cors_origins(bad)

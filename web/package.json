@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --build",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "@types/geojson": "^7946.0.16",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.1",

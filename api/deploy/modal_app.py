@@ -9,6 +9,7 @@
   thinking level aren't secret, so they're set here, as Decision 7 chose them.
 - **Caller address:** Modal's edge sets the ASGI client to the caller's address and drops any X-Forwarded-For the
   caller sends, so Limits keeps its default forwarded_hops=0 (checked live in Task 21; SPEC.md).
+- **CORS:** the Railway site's origin, in CORS_ORIGINS. Only those pages can call the API from a browser.
 - **Scale:** at most MAX_CONTAINERS containers of MAX_CONCURRENT requests each, scaled to zero when idle. The spend
   cap bounds model cost; this bounds compute.
 """
@@ -29,6 +30,8 @@ MAX_CONCURRENT = 20
 # A question can take the 25 s wall cap twice (one provider retry), plus the limit checks
 REQUEST_TIMEOUT_S = 90
 SCALEDOWN_S = 300
+# The frontend's origins (Task 26): the Railway site. Not secret; a browser on any other origin is refused.
+CORS_ORIGINS: tuple[str, ...] = ("https://solar-site-scout-production.up.railway.app",)
 
 API_DIR = Path(__file__).resolve().parents[1]
 
@@ -40,6 +43,7 @@ image = (
             "SITESCOUT_DATA_DIR": DATA_MOUNT,
             "SITESCOUT_MODEL": MODEL,
             "SITESCOUT_THINKING": THINKING,
+            "SITESCOUT_CORS_ORIGINS": ",".join(CORS_ORIGINS),
             "PYDANTIC_AI_NO_BANNER": "1",
         }
     )
