@@ -679,7 +679,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Acceptance criteria:**
 - [x] Every README section in the spec is present; Limitations matches the spec exactly (`api/tests/test_readme.py`)
 - [x] The cost table is generated from the committed results files, not typed by hand (`make readme-table`)
-- [ ] Manual check 3 recorded in the spec
+- [x] Manual check 3 recorded in the spec (2026-12-11, confirmed by the owner)
 - [x] Demo recorded by `make demo` (the `record-demo` skill): `docs/demo.mp4`, `.gif`, `.vtt` and `demo-transcript.md` (2026-12-11)
 
 **Verification:**
