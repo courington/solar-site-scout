@@ -928,7 +928,10 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
 - **Checked on the deployed site,** with no live question, so nothing was spent:
   - A preflight from the Railway origin gets 200 with `X-Access-Key` allowed. Another origin gets 400 with no allow-origin. `/examples` exposes `Retry-After`, and every ranked example candidate has its terms.
   - The page loads with the Mapbox map and the four examples. The flagship example opens with its interpretation, 10 candidates on the map and in the list, the evidence card with three term bars, the steps, the usage line, the caveat, the attributions and the access-key field. The console has no errors. That covers success criterion 8.
-  - **Not met yet:** the Mapbox token isn't URL-restricted. Mapbox answered 200 for it with a referrer of `example.com` and with none. The owner restricts it to the Railway domain in Mapbox; the bundle needn't change.
+  - **Mapbox token:** at first it wasn't URL-restricted: Mapbox answered 200 for it with a referrer of `example.com` and with none. The owner then restricted it to the Railway domain in Mapbox, with no rebuild.
+    - A vector tile now answers 403 with a referrer of `example.com` and 200 with the site's.
+    - The style URL still answered 200 to both, probably from Mapbox's cache, so check a tile, not the style.
+    - The live page drew the map with all 15 Mapbox requests succeeding, and the console had no errors.
 - **Live flagship question** (Task 26's manual check, owner-approved): asked through the deployed page without a key, after the backend had scaled to zero.
   - The examples took a cold start to appear; the question itself answered in about 16 s in the browser.
   - The answer: $0.0026 and 13.4 s on the server with Haiku 5.5. It showed the interpretation (eastern Colorado, 996 cells, four constraints), 10 candidates on the map and in the list, and five caveats. Its five steps ran from `resolve_area` (996 cells) to `rank_cells` (10), the same chain as the stored example.

@@ -47,8 +47,9 @@ doesn't use. The backend stays on Modal
 - The page loads with the map, and the example buttons appear (that's `/examples` answering across origins).
 - An example opens at once, labelled "Example answer (cached)", with the map filled.
 - The browser console has no CORS or Mapbox errors.
-- Opening the same page from another origin (or with the token on localhost) shows the map's "token was refused"
-  note: the URL restriction works.
+- The URL restriction works: a vector tile, for example
+  `https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/0/0/0.mvt?access_token=…`, answers 403 with another
+  `Referer` and 200 with the site's. Check a tile rather than the style URL, which Mapbox may answer from its cache.
 
 ## What the container does
 
