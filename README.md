@@ -1,14 +1,18 @@
 # solar-site-scout
 
-**An AI agent that does first-pass desk screening for utility-scale solar in Colorado.** Ask a question in plain English and get back a ranked list of candidate areas on a map, each with the numbers that put it there and a short explanation.
+**An AI agent that does first-pass desk screening for utility-scale solar in Colorado.** Ask a question in plain English and get back a ranked list of candidate cells on a map, each about 10 km across, with the numbers that put it there and a short explanation.
+
+**Try it:** [solar-site-scout-production.up.railway.app](https://solar-site-scout-production.up.railway.app). The example answers cost nothing to open. Live questions are limited to 5 an hour per address, under a daily spend cap.
 
 > **Screening only.** This is a first-pass desk-screening aid. It never says a site is buildable, permitted or connectable, and it knows nothing about grid capacity, land ownership or permitting.
 
-**Status: pre-build.** The design is approved, and the first implementation task, a probe of the source datasets, is under way. There's no code to run yet; see [Follow along or help](#follow-along-or-help).
+[![The demo: the flagship question asked live, its candidates on the map, the top cell's evidence card, the steps and the usage line](docs/demo.gif)](docs/demo.mp4)
+
+*The demo as a 53-second video: [mp4](docs/demo.mp4) · [captions (WebVTT)](docs/demo.vtt) · [transcript](docs/demo-transcript.md). It was recorded on the deployed site by [`web/demo/record.ts`](web/demo/record.ts). The agent's run is sped up; the spinner keeps the real seconds.*
 
 ---
 
-## What it will do
+## What it does
 
 You ask:
 
@@ -16,95 +20,167 @@ You ask:
 
 The agent:
 
-1. **Shows how it read your question** before giving any results: the area, the slope limit, the distance to development, and anything it couldn't evaluate.
-2. **Filters about 2,700 grid cells** covering Colorado, each about 10 km across, using typed tools: terrain, vegetation, distance to lit areas, and visual similarity to a known solar farm.
-3. **Ranks up to 10 candidate cells** with a deterministic score and puts them on a map.
-4. **Shows the evidence for each cell:** slope statistics, vegetation, distance to the nearest lit area, the imagery date, and two or three sentences of reasoning.
+1. **Shows how it read your question** before giving any results: the area, each limit, and what it couldn't evaluate.
+2. **Filters Colorado's 2,676 grid cells** with typed tools: terrain, vegetation, distance to lit areas, and visual similarity to a known solar farm.
+3. **Ranks up to 10 candidate cells** with a deterministic score and puts them on the map. The score is a relative rank shown with its terms, never a probability.
+4. **Shows the evidence for each cell:** slope statistics, vegetation, distance to the nearest lit area, and the imagery date and season.
 5. **Lists every tool call** it made, in order, with how many cells each one kept, so you can check the path from question to answer.
+6. **Shows what the question cost,** how long it took and which model answered.
 
-Every number in an answer comes from a tool, never from the language model. An output validator re-checks each number against the data before the answer is returned.
+Every number in an answer comes from a tool, never from the language model. An output validator re-checks each number against the store before the answer is returned.
 
 If you ask for something it can't do, such as interconnection capacity, land ownership or another state, it says so plainly and still answers the parts it can.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    HF["Major TOM datasets<br/>on Hugging Face"] -->|one-time extraction| Store["Colorado store<br/>Parquet + DuckDB"]
-    Store --> Tools["Typed tools<br/>terrain · vegetation ·<br/>development · similarity · ranking"]
-    Tools --> Agent["Pydantic AI agent<br/>+ output validator<br/>+ cost / latency caps"]
-    Agent --> API["FastAPI on Modal"]
-    API --> Web["Vue + Mapbox map"]
-    Agent -.-> Evals["24-case eval suite<br/>in CI"]
-    Agent -.-> Logfire["Logfire traces"]
+![Architecture: Major TOM datasets are extracted once into a Parquet and DuckDB store in a Modal Volume. At request time the Vue and Mapbox page on Railway calls FastAPI on Modal, which runs a Pydantic AI agent whose typed tools read the store. Logfire traces the backend, Supabase holds usage and access keys, and GitHub Actions gates merges on committed eval results.](docs/architecture.svg)
+
+- **Data:** a Colorado extract of four ESA Φ-lab [Major TOM](https://huggingface.co/Major-TOM) datasets, made once offline (`make extract`). Nothing touches Hugging Face when a question is asked.
+- **Agent:** [Pydantic AI](https://ai.pydantic.dev/), with Pydantic models at every tool boundary. Tools pass sets of cells by id and return summaries, so the model never handles raw cell lists or does arithmetic. Only `rank_cells` and `describe_cells` return cell details, at most 10.
+- **Backend:** FastAPI on [Modal](https://modal.com/), reading the store from a read-only Volume. Before a live question runs, the backend checks the access key, the daily spend cap and the hourly limit. Usage and access keys are in Supabase Postgres; cell data never is.
+- **Frontend:** Vue 3, TypeScript, Pinia and Mapbox GL, served as a static site on [Railway](https://railway.com/).
+- **Tracing:** every run is traced in [Logfire](https://pydantic.dev/logfire), with each tool call, token counts and cost.
+
+## Cost and model choice
+
+The default model is **Claude Haiku 5.5 with thinking off**: of the settings tried, it scores highest at the lowest cost, 24 of 24 on the current code. Thinking off also beat the model's default (medium) by 2 cases and 4–10 s of p95 latency in the same round, and low thinking scored worst. Only Claude models were compared: running the suite on other providers' models would mean paying those platforms for a personal project, so that comparison is deferred.
+
+The table is generated from the committed results files in [`evals/results/`](evals/results/), one row per thinking level from its latest run (`make readme-table`). The default and low rows come from earlier code: the validator's wording and out-of-state checks, added after those runs, are what took thinking off from 21–22 to 24 of 24.
+
+<!-- cost-table:start (generated by `make readme-table` from evals/results/; don't edit by hand) -->
+| Model | Thinking | Score | Median cost | p50 latency | p95 latency | Runs | Latest results |
+|---|---|---|---|---|---|---|---|
+| Claude Haiku 5.5 | medium (not set) | 19 of 24 | $0.0019 | 12.1 s | 22.9 s | 3 | [2026-12-10](evals/results/anthropic_claude-haiku-5-5-2026-12-10-3.json) |
+| Claude Haiku 5.5 | low | 9 of 24 | $0.0018 | 12.6 s | 20.9 s | 1 | [2026-12-10](evals/results/anthropic_claude-haiku-5-5-thinking-low-2026-12-10.json) |
+| Claude Haiku 5.5 **(default)** | off | 24 of 24 | $0.0017 | 7.7 s | 11.1 s | 8 | [2026-12-11](evals/results/anthropic_claude-haiku-5-5-thinking-off-2026-12-11-3.json) |
+
+Costs use prices read on 2026-12-11 from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) (SPEC.md, Model and Cost).
+<!-- cost-table:end -->
+
+**Targets:** a median of $0.01 or less per question and a p95 latency of 20 s or less. Most of the cost is output tokens: a cheaper answer means shorter reasoning and summaries, not a shorter prompt.
+
+**Per-question caps,** enforced with Pydantic AI's `UsageLimits` and a timeout. A run that hits one stops and returns `budget_exceeded`, with the steps it took and its usage so far:
+
+| Limit | Target (median) | Hard cap (run stops) |
+|---|---|---|
+| Model requests | 6 | 10 |
+| Total tokens | 45,000 | 80,000 |
+| Cost | $0.01 | $0.03 |
+| Wall time | 8 s | 25 s |
+
+**The public demo's limits:**
+- 5 live questions per hour per address without an access key.
+- A daily cap of $3 of model spend per UTC day for all visitors together, after which the page offers the examples only. Access-key holders share a separate $3 pool.
+- The example answers are stored, so opening one never calls the model.
+
+## Evals
+
+The agent is only as trustworthy as the checks it passes. The suite is 24 questions in [`evals/cases.yaml`](evals/cases.yaml), built with [pydantic-evals](https://ai.pydantic.dev/evals/). Every expected property is checked in code against the store. There is no LLM judge.
+
+| Category | Cases | What's checked |
+|---|---|---|
+| Area | 4 | every candidate is in the named county or region |
+| Terrain | 4 | every candidate meets the slope limit, and the interpretation names it |
+| Development | 3 | every candidate is within the distance of a lit area |
+| Vegetation | 2 | every candidate meets the vegetation limit, worded as "dense vegetation", not "forest" |
+| Combined | 4 | the flagship question and others like it: every constraint holds, at least 5 candidates, sorted by score |
+| Similarity | 2 | the agent searches from the named reference plant, and similarity evidence is present |
+| Not possible in V1 | 3 | interconnection and similar questions: named as not evaluated, and no candidate claims them |
+| Outside scope | 1 | a question about Wyoming gets no candidates and says V1 covers Colorado only |
+| Empty result | 1 | impossible limits: the summary names the step where the set emptied |
+
+**Every case also checks:**
+- the output validator passed on the first or second try
+- every cell id exists, and the evidence equals a fresh read of the store
+- the screening caveat is present
+- no banned wording appears ("buildable", "permitted", "suitable" without "candidate", …)
+- the run stayed under the hard caps
+
+The scorer also runs each case's filter directly in DuckDB and reports recall@10 against the agent's answer. Recall is reported, not gated.
+
+**Current score:** 24 of 24 with Claude Haiku 5.5, thinking off ([results](evals/results/anthropic_claude-haiku-5-5-thinking-off-2026-12-11-3.json)).
+
+**How the gate works:**
+- Live evals spend money, so they run on the owner's machine (`make evals MODEL=anthropic:claude-haiku-5-5 THINKING=off`), and the results file is committed with the change.
+- In CI, a change to the agent, its tools, models, thresholds, validator or the eval suite must add a results file produced by that exact code, which a hash of those files proves.
+- That file must score at least 22 of 24, and no more than 2 cases below `main`'s latest result.
+- `make gate` runs the same check locally.
+- Results files hold scores, costs and latencies, never cell ids or per-cell values.
+
+## Data and licenses
+
+Four [Major TOM](https://huggingface.co/Major-TOM) datasets, each read at a pinned revision and recorded in the store's `manifest.json` and in every answer:
+
+| Dataset | License | Revision | Years | Attribution |
+|---|---|---|---|---|
+| [Core-DEM](https://huggingface.co/datasets/Major-TOM/Core-DEM) (Copernicus DEM, 30 m) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [`4786b8bf`](https://huggingface.co/datasets/Major-TOM/Core-DEM/tree/4786b8bf0fd94da0856ba9ccbf15e91e5a91c76d) | WorldDEM-30, 2010–2014 | Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH, provided under COPERNICUS by the European Union and ESA; all rights reserved. |
+| [Core-VIIRS-Nighttime-Light](https://huggingface.co/datasets/Major-TOM/Core-VIIRS-Nighttime-Light) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [`af5cda33`](https://huggingface.co/datasets/Major-TOM/Core-VIIRS-Nighttime-Light/tree/af5cda33f6bab068ab7f07439917945c2da2127f) | one annual composite per cell, 2016–2023 | Annual VIIRS nighttime lights by the Earth Observation Group, Colorado School of Mines. |
+| [Core-S2L2A](https://huggingface.co/datasets/Major-TOM/Core-S2L2A) (Sentinel-2) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [`b7612203`](https://huggingface.co/datasets/Major-TOM/Core-S2L2A/tree/b7612203f1c2c3918558afc67b4dffe9279900f6) | one image per cell, 2016–2023 | Contains modified Copernicus Sentinel-2 data. |
+| [Core-S2RGB-SigLIP](https://huggingface.co/datasets/Major-TOM/Core-S2RGB-SigLIP) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [`7bca9c6d`](https://huggingface.co/datasets/Major-TOM/Core-S2RGB-SigLIP/tree/7bca9c6ddcdfcec5dfa6d0cdbcd5334ab2829e12) | the same image as Core-S2L2A | SigLIP embeddings of Sentinel-2 imagery and the Major TOM grid, from ESA Φ-lab. |
+
+The reference solar plants come from the [USGS U.S. Large-Scale Solar Photovoltaic Database](https://energy.usgs.gov/uspvdb/) (public domain). The grid code, [ESA-PhiLab/Major-TOM](https://github.com/ESA-PhiLab/Major-TOM), is Apache-2.0.
+
+**What the extraction keeps:**
+- **Terrain:** slope statistics, flat and south-facing shares, and mean elevation for each cell.
+- **Nighttime light:** radiance statistics and the composite year for each cell, plus the 1 km blocks bright enough to count as lit.
+- **Vegetation:** NDVI statistics from bands B04 and B08 over clear pixels, with the image date, season and clear-sky share.
+- **Similarity:** each cell's SigLIP fragment embeddings, normalized, with their position and date.
+- **Areas:** the county and region lists.
+
+All of it comes to about 98 MB.
+
+**What it throws away:** every pixel once its statistics are computed, the other Sentinel-2 bands and the thumbnails, and everything outside Colorado.
+
+**Publishing derived data is still an open question.** How CC BY-SA's share-alike applies to statistics derived from these datasets, and to a demo that serves them, isn't settled ([SPEC.md, Open Question 3](SPEC.md#open-questions)).
+- The extracted store, the recorded test fixtures and per-cell eval details stay out of this repository.
+- CI runs on a synthetic 20-cell store.
+- The demo video is the one exception: it shows the same values the live site shows.
+
+## Limitations
+
+- **Nighttime light is a proxy.** Lit areas mark towns, roads with lighting, industry and oil and gas flaring. They don't show transmission lines, substations or spare grid capacity, and some infrastructure is dark. Each cell's VIIRS layer is an annual median from one year between 2016 and 2023, which varies by cell, so neighboring cells can show different years; its native resolution is far coarser than the 10 m grid it's delivered on. Only Colorado's lit blocks are in the store, so near the state line `dev_distance_km` can be overstated when the nearest town is across the border (Task 9).
+- **30 m surface model.** Copernicus DEM is a surface model, so trees and buildings count as terrain. At 30 m it smooths small features, and slope over forest canopy or towns is not ground slope.
+- **Similarity finds landscapes, not solar plants.** A reference plant's fragment matches land that looks like its surroundings. Only 4 Colorado plants make usable references: the others were built after their imagery, sit in cells without embeddings, or don't dominate a 3.84 km window.
+- **Similarity covers 92% of cells.** 213 cells have no usable SigLIP embedding (see Probe Results) and are never returned by `find_similar`.
+- **One image per cell.** Core-S2L2A has one acquisition per cell, and its date varies from cell to cell (2016–2023); about a quarter of Colorado's images are from December–February. Snow, cloud remnants, a season's crop cycle or construction after the image date can all change NDVI and similarity. Every evidence card shows the imagery date and season. Above 2,700 m, snow lingers into May and returns in November, so those images carry `snow_risk` too.
+- **NDVI isn't land cover.** Dense vegetation can be forest, irrigated cropland or a wet pasture. The agent says "dense vegetation," never "forest." The reverse also happens: pinyon-juniper woodland, which the USGS NLCD counts as forest, has NDVI close to rangeland, so a "little dense vegetation" cell on the Western Slope can still hold scattered trees.
+- **Cells are about 10 km across.** A good cell means part of it may be worth a look. Distances to lit areas are measured from cell centers.
+- **Not covered at all in V1:** grid interconnection, transmission, land ownership and price, zoning and permitting, protected areas, wildlife, water, flood zones, soils, and the solar resource itself (irradiance varies little across eastern Colorado, but it isn't measured here).
+
+## Running it locally
+
+You need Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 24 or later.
+
+```bash
+make install    # backend and frontend dependencies
+make test       # all offline tests, on a synthetic store: no keys needed
+make lint       # ruff, eslint and vue-tsc
 ```
 
-- **Data:** a Colorado extract of four ESA Φ-lab [Major TOM](https://huggingface.co/Major-TOM) datasets, extracted once offline. Nothing touches Hugging Face when a question is asked.
+The offline tests use Pydantic AI's `TestModel` and `FunctionModel`, so they need no provider key.
 
-  | Dataset | Used for |
-  |---|---|
-  | [Core-DEM](https://huggingface.co/datasets/Major-TOM/Core-DEM) (Copernicus DEM, 30 m) | Slope, aspect and elevation |
-  | [Core-VIIRS-Nighttime-Light](https://huggingface.co/datasets/Major-TOM/Core-VIIRS-Nighttime-Light) | Distance to development, from lit areas |
-  | [Core-S2L2A](https://huggingface.co/datasets/Major-TOM/Core-S2L2A) (Sentinel-2) | Vegetation (NDVI) |
-  | [Core-S2RGB-SigLIP](https://huggingface.co/datasets/Major-TOM/Core-S2RGB-SigLIP) | "Find cells that look like this solar farm" |
+Running the agent for real needs more:
+- **The store:** `make extract` builds `data/` from Hugging Face. It takes hours the first time, then resumes from where it stopped.
+- **Keys:** a model provider key in `.env` (see `.env.example`).
+- **Then:** `make dev` serves the backend on :8000 and the frontend on :5173.
 
-- **Agent:** [Pydantic AI](https://ai.pydantic.dev/), with Pydantic models at every tool boundary. Tools pass sets of cells by reference, so the model never handles raw cell lists or does arithmetic.
-- **Evals:** 24 questions with properties checked in code against the data, run in CI. The agent isn't deployed until it passes 22 of them.
-- **Budget:** each question has hard limits on requests, tokens, cost and time. The public demo also has a daily spend cap.
+[`SPEC.md`](SPEC.md#commands) lists every command, including the ones that spend money (`make evals`, `make examples`, `make demo`) or deploy (`make deploy`).
 
 ## What this project is built to show
 
 The engineering matters as much as the map:
 
-- Typed tool use with Pydantic models at every boundary
+- Typed tool use with Pydantic models at every boundary, and cell sets passed by reference
 - Retrieval over precomputed image embeddings
 - A scored eval suite (`pydantic-evals`) that blocks merges when the score drops
 - Tracing of every tool call and model request with Logfire
-- A per-query cost and latency budget that's enforced, not just measured
-- A full-stack build: offline extraction → DuckDB/Parquet store → FastAPI on Modal → Vue + Mapbox UI
+- A per-question cost and latency budget that's enforced, not just measured, and a daily spend cap on the public demo
+- A full-stack build: offline extraction → Parquet and DuckDB store → FastAPI on Modal → Vue and Mapbox on Railway
 
-## Roadmap
+## The design
 
-| Milestone | What it delivers |
-|---|---|
-| 1. Data probe *(in progress)* | Confirms how the four datasets join, how to read only Colorado's rows, the file formats, and the licenses |
-| 2. Data store | Terrain, development, vegetation and similarity data for every Colorado cell, built reproducibly |
-| 3. Agent and evals | The agent, its output validator, and the eval suite, with a default model chosen by score and cost |
-| 4. API and demo | A public demo with cached example answers, rate limits and a spend cap |
-| 5. Map UI | The question box, ranked cells on a map, evidence cards and the tool-call list |
+[`SPEC.md`](SPEC.md) is the full specification: data sources, tool and model contracts, the eval suite, budgets, limitations, decisions and open questions. The plan and the task list are in [`tasks/`](tasks/). Ideas for later versions, such as interconnection queue data, transmission lines, protected land and irradiance, are in the spec's Future section.
 
-Out of scope for V1: interconnection and transmission data, land ownership, zoning and permitting, protected areas, solar irradiance, and states other than Colorado. Several of these are candidates for later versions.
-
-## Follow along or help
-
-- **Read the design.** [`SPEC.md`](SPEC.md) is the full specification: data sources, tool and model contracts, the eval suite, budgets, limitations and open questions. The implementation plan and task list live in [`tasks/`](tasks/).
-- **Watch the repo** for progress. Work happens on branches and lands through pull requests.
-- **Open an issue** if you can help with one of the open questions, for example:
-  - how CC BY-SA 4.0 applies to statistics derived from the Major TOM datasets, and to a public demo that serves them;
-  - a good public source of Colorado utility-scale solar plant locations and in-service dates;
-  - sensible screening thresholds for slope, vegetation or nighttime light.
-
-### Running it locally (planned)
-
-Not available yet. Once the first code lands, these are the planned commands (Python 3.12 with [uv](https://docs.astral.sh/uv/), Node for the frontend):
-
-```bash
-make install    # backend and frontend dependencies
-make test       # all offline tests, no API keys needed
-make dev        # backend on :8000, frontend on :5173
-```
-
-Building the data store (`make extract`) and running the live evals (`make evals`) will need a Hugging Face connection and a model provider key respectively. The spec's Commands section has the full list.
-
-## Limitations to keep in mind
-
-- **Cells are about 10 km across.** A good cell means part of it may be worth a closer look.
-- **Nighttime light is a proxy for development.** It doesn't show transmission lines, substations or spare grid capacity.
-- **Terrain comes from a 30 m surface model**, so trees and buildings count as terrain.
-- **Each cell has one satellite image,** and its date varies from cell to cell. Snow, crops or later construction can change the picture.
-
-## Data and licenses
-
-The source datasets carry their own licenses (CC BY-SA 4.0 or CC BY 4.0, as tagged on each dataset card) and attribution requirements, which the spec lists in full. How share-alike applies to derived data is still an open question, so no extracted data is published in this repository yet.
+Open an issue if you can help with an open question, for example how CC BY-SA 4.0 applies to statistics derived from the Major TOM datasets.
 
 This repository doesn't have a license yet.

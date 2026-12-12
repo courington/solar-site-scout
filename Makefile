@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend test-unit test-e2e demo lint format probe extract evals gate dev dev-api dev-web examples upload-data modal-secret deploy
+.PHONY: help install test test-backend test-unit test-e2e demo readme-table lint format probe extract evals gate dev dev-api dev-web examples upload-data modal-secret deploy
 
 UV := cd api && uv
 
@@ -67,6 +67,9 @@ dev-web: ## Frontend on :5173; Vite passes the API paths to :8000. Reads web/.en
 dev-api: ## Backend on :8000 against data/ (or SITESCOUT_DATA_DIR); reads .env; spend control only if Supabase is set
 	cd api && set -a && if [ -f ../.env ]; then . ../.env; fi && set +a && \
 		uv run uvicorn sitescout.api:dev --factory --reload --port 8000 --no-access-log
+
+readme-table: ## Regenerate README.md's model and cost table from evals/results/ (offline)
+	cd api && PYTHONPATH=.. uv run python -m evals.readme_table
 
 gate: ## Offline eval gate against origin/main, as CI runs it: [MODEL=<id>] [THINKING=<level>]
 	@base=$$(mktemp -d) && git fetch -q origin main && git archive origin/main api/sitescout evals | tar -x -C "$$base" && \

@@ -963,6 +963,7 @@ Evals (live):   make evals MODEL=<model id> [THINKING=<level>]  (needs a provide
 Eval gate:      make gate [MODEL=<id>] [THINKING=<level>]  (offline; what CI's evals job runs)
 Examples:       make examples               (regenerates cached example answers)
 Deploy:         make deploy                 (modal deploy; Railway deploys the frontend from main)
+README table:   make readme-table           (regenerates README.md's cost table from evals/results/; offline)
 Demo:           make demo                   (records docs/demo.*: one live question, ~$0.003, ask first; needs ffmpeg)
 Lint:           cd api && uv run ruff check · cd web && npm run lint
 ```
@@ -1165,6 +1166,9 @@ All 5 are flat, open plains with no forest, and the ranking makes sense for a fi
   - **The README shows the GIF inline and links it to the mp4 and the transcript.** GitHub plays an mp4 inline only when it's uploaded as an attachment, not when it's committed. The GIF is 800 px wide at 6 fps, about 8 MB.
   - *First recording (2026-12-11):* 53 s long, $0.0026 and 9.4 s on the server with Haiku 5.5. An earlier take stopped at the 25 s wall-time cap with no usage, a slow moment at the provider, and wrote nothing.
 - **Cost and model choice:** a table from `evals/results/` with each candidate model's score out of 24, median cost, p50 and p95 latency, and the date prices were read; which model is the default and why; what the daily cap and per-query caps are.
+  - *Generated in Task 27:* `evals/readme_table.py` (`make readme-table`) writes the table between two markers in `README.md`. It has one row per model and thinking level, from that level's latest results file, with the number of runs and a link to the file.
+  - The median cost is taken over each case's cost. The date prices were read comes from the Prices line in Model and Cost, so the README can't disagree with this spec.
+  - `api/tests/test_readme.py` fails when the committed table is out of date, so a change that adds a results file runs `make readme-table` too. It also fails when the README's Limitations differ from this spec's.
 - **Evals:** what the suite checks, how to run it, and the current score with a link to the latest results file.
 - **Data and licenses:** each dataset with its card link, license, year or revision, and attribution; what the extraction keeps and what it throws away.
 - **Limitations** (below), word for word.

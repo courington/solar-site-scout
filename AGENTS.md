@@ -6,14 +6,14 @@ Quick routing guide for AI agents working in this repo. Start here, then open th
 
 **Source of truth:** [`SPEC.md`](SPEC.md) (approved). Plan: [`tasks/plan.md`](tasks/plan.md). Task list: [`tasks/todo.md`](tasks/todo.md).
 
-**Status:** Tasks 1–21 are merged: the agent, evals, the HTTP API, spend control, and the backend live on Modal (Checkpoint 6 passed). Phase 6, the web app, is done: `web/` has the API client, formatting, the Pinia store (Task 22), the map, question box, examples and caveat (Task 23), the interpretation, candidate list, map fills and evidence card (Task 24), and the steps list, usage line, error notices, access key and trace link (Task 25). Task 26 added the end-to-end tests, CORS and the Railway image, and the site is live at https://solar-site-scout-production.up.railway.app. Checkpoint 7 passed; Phase 7 (Task 27: README, diagram, demo GIF, Manual check 3) is next.
+**Status:** Tasks 1–21 are merged: the agent, evals, the HTTP API, spend control, and the backend live on Modal (Checkpoint 6 passed). Phase 6, the web app, is done: `web/` has the API client, formatting, the Pinia store (Task 22), the map, question box, examples and caveat (Task 23), the interpretation, candidate list, map fills and evidence card (Task 24), and the steps list, usage line, error notices, access key and trace link (Task 25). Task 26 added the end-to-end tests, CORS and the Railway image, and the site is live at https://solar-site-scout-production.up.railway.app. Checkpoint 7 passed. Phase 7 is under way: Task 27 has the demo video (`make demo`), the architecture diagram and the README, with its cost table generated from `evals/results/`; Manual check 3 is left.
 
 ## How work happens here
 
 - **Pick up the next unchecked task** in `tasks/todo.md`. Each task lists its acceptance criteria, verification command and the files it should touch. Stay inside them.
 - **Stop at checkpoints.** A `## Checkpoint` in `tasks/todo.md` is a human review. Report and wait; don't roll on into the next phase.
 - **Spec first.** If a decision changes (a threshold, a model field, a file layout, a data assumption), update `SPEC.md` in the same change, before or with the code. New ideas go under the spec's "Out of Scope (Deferred)" list, not into the current task.
-- **Changing the agent or the evals:** a PR that touches the gated files (`GATED_FILES` in `evals/run.py`) needs a fresh `make evals` results file from that exact code, or CI's eval gate fails. That run spends money, so ask the owner first. `make gate` checks it locally.
+- **Changing the agent or the evals:** a PR that touches the gated files (`GATED_FILES` in `evals/run.py`) needs a fresh `make evals` results file from that exact code, or CI's eval gate fails. That run spends money, so ask the owner first. `make gate` checks it locally. A new results file also changes the README's cost table: run `make readme-table`, or `make test` fails.
 - **Branches and PRs:** work on a branch, open a PR into `main`. **Never merge a PR or turn on auto-merge** without explicit permission from the owner.
 - **The repo is SHA-1.** It was briefly created as SHA-256 and recreated. If `git fetch` says `mismatched algorithms`, the local clone is a stale SHA-256 one: clone again rather than working around it.
 
@@ -116,6 +116,7 @@ make extract                              # build data/ (one-time, needs the ext
 make evals MODEL=<model id>               # live evals: spends money, ask first
 make gate                                 # offline: is the committed results file fresh and good enough?
 make deploy                               # Modal: ask first
+make readme-table                         # regenerate README.md's cost table from evals/results/ (offline)
 make demo                                 # record docs/demo.* on the live site: spends ~$0.003, ask first (record-demo skill)
 ```
 
