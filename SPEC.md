@@ -895,7 +895,7 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - The synthetic row was then deleted.
 - **What's left in `scout_runs`:** the six real runs, all `ok`, one of them keyed, totalling $0.0091.
 
-*Built in Task 26 (`web/e2e/`, `web/Dockerfile`, `web/Caddyfile`, `web/railway.json`, `docs/deploy-railway.md`):*
+*Built in Task 26 (`web/e2e/`, `web/Dockerfile`, `web/Caddyfile`, `docs/deploy-railway.md`):*
 
 - **End-to-end tests:** Playwright 1.66 in headless Chromium, against the production build served by `vite preview`.
   - Each test answers `/examples` and `/scout` itself, with the unit tests' synthetic fixtures. Any other API request is refused and fails the test, so nothing reaches a backend.
@@ -911,8 +911,8 @@ Evals are the core of this project: the agent is only as trustworthy as the chec
   - `caddy:2-alpine` serves `dist/` on Railway's `PORT`. Hashed assets are cached for a year and the page is revalidated on every load. Unknown paths serve `index.html`.
   - Caddy adds `nosniff`, `X-Frame-Options: DENY`, a strict referrer policy and a permissions policy, and drops its `Server` header. There's no content security policy yet: Mapbox needs `blob:` workers and its own hosts, and a wrong policy breaks the map silently.
   - `.dockerignore` keeps `.env` files out, so a local token can't be baked in.
-  - `web/railway.json` selects the Dockerfile, rebuilds only for changes under `web/`, and health-checks `/`.
-- **Setup and checks** are in `docs/deploy-railway.md`: the service with root directory `/web`, the generated domain, a Mapbox token restricted to it, the three variables, then the origin in `CORS_ORIGINS` and `make deploy`.
+  - **Railway's settings are in its dashboard**, listed in `docs/deploy-railway.md`: root directory `/web` (so Railway uses the Dockerfile), watch paths `/web/**`, healthcheck `/`, and wait for CI. Railway has deprecated `railway.json`: a service created after 2026-08-28 can't opt in, and existing files stop being read on 2027-01-01. Its replacement, `.railway/railway.ts`, is applied with the Railway CLI, a dependency the Tech Stack doesn't list, so it's deferred.
+- **Setup and checks** are in `docs/deploy-railway.md`: the service's settings, the generated domain, a Mapbox token restricted to it, the three variables, then the origin in `CORS_ORIGINS` and `make deploy`.
 
 *Checked locally (2026-12-11), nothing deployed:* the image built at 90 MB, and a build without `VITE_API_URL` stopped with its message. The container served the page on :8081 against `make dev`'s backend on :8000, with `SITESCOUT_CORS_ORIGINS=http://localhost:8081`.
 - The four examples loaded across origins, the flagship opened with its 10 candidates, and the map drew with the owner's token.

@@ -1,16 +1,28 @@
 # Deploying the frontend to Railway
 
-The page is a static Vite build that Caddy serves from a container (`web/Dockerfile`, `web/Caddyfile`,
-`web/railway.json`). Railway builds it from `main` on every push that touches `web/`. The backend stays on Modal
+The page is a static Vite build that Caddy serves from a container (`web/Dockerfile`, `web/Caddyfile`). Railway
+builds it from `main` on every push that touches `web/`. The service's settings live in Railway's dashboard, not in
+the repo: Railway has deprecated `railway.json` (Config as Code), and a new service can't opt in to it. Its
+replacement, Infrastructure as Code (`.railway/railway.ts`), is applied with the Railway CLI, which this project
+doesn't use. The backend stays on Modal
 (`make deploy`); the page calls it across origins, so the backend must list the Railway origin.
 
 ## One-time setup (owner)
 
-1. **Railway service.** New project → Deploy from GitHub repo → `courington/solar-site-scout`.
-   - Settings → Source: **Root directory** `/web`, branch `main`. Railway then reads `web/railway.json`, which
-     selects the Dockerfile.
-   - Settings → Networking: **Generate domain** (or add a custom one). This is the site's origin, for example
-     `https://sitescout-production.up.railway.app`.
+1. **Railway service.** New project → Deploy from GitHub repo → `courington/solar-site-scout`. In the service's
+   Settings:
+
+   | Setting | Value | Why |
+   |---|---|---|
+   | Source → Root Directory | `/web` | Railway then finds `web/Dockerfile` and builds with it instead of Railpack |
+   | Source → Branch | `main` | |
+   | Source → Wait for CI | on | a push deploys only after CI, e2e tests included, has passed |
+   | Build → Watch Paths | `/web/**` | patterns are from the repo root even with a root directory; backend changes don't rebuild the page |
+   | Deploy → Healthcheck Path | `/` | |
+   | Networking → Generate Domain | | the site's origin, for example `https://sitescout-production.up.railway.app` |
+
+   The builder may still read "Railpack" in Settings; the build log says "Using detected Dockerfile!" when the root
+   directory is right.
 2. **Mapbox token.** In Mapbox, create a public token with only the default public scopes, restricted by URL to
    that origin. A token restricted to the deployed domain doesn't work on localhost, so keep the local one in
    `web/.env.local`.
