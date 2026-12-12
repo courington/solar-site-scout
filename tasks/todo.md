@@ -665,8 +665,8 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 **Estimated scope:** Small
 
 ## Checkpoint 7: Product complete
-- [ ] Success criteria 7 and 8 met on the deployed site
-- [ ] `make test` and the eval workflow pass on `main`
+- [x] Success criteria 7 and 8 met on the deployed site (2026-12-11; 7 from Checkpoint 6's live tests, 8 rechecked on the flagship example, no live question; SPEC.md, Deployment and Spend Control)
+- [x] `make test` and the eval workflow pass on `main` (2026-12-11, at `6bc5963`: CI green; evals last ran on `623b234` and the gated files haven't changed since, so `make gate` passes)
 
 ---
 
