@@ -6,7 +6,7 @@ Quick routing guide for AI agents working in this repo. Start here, then open th
 
 **Source of truth:** [`SPEC.md`](SPEC.md) (approved). Plan: [`tasks/plan.md`](tasks/plan.md). Task list: [`tasks/todo.md`](tasks/todo.md).
 
-**Status:** Tasks 1–21 are merged: the agent, evals, the HTTP API, spend control, and the backend live on Modal (Checkpoint 6 passed). Phase 6, the web app, is under way: `web/` has the API client, formatting, the Pinia store (Task 22), the map, question box, examples and caveat (Task 23), the interpretation, candidate list, map fills and evidence card (Task 24), and the steps list, usage line, error notices, access key and trace link (Task 25). Task 26 added the end-to-end tests, CORS and the Railway image, and the site is live at https://solar-site-scout-production.up.railway.app. Left in Task 26: the Mapbox token's URL restriction and a live flagship question on the deployed site.
+**Status:** Tasks 1–21 are merged: the agent, evals, the HTTP API, spend control, and the backend live on Modal (Checkpoint 6 passed). Phase 6, the web app, is under way: `web/` has the API client, formatting, the Pinia store (Task 22), the map, question box, examples and caveat (Task 23), the interpretation, candidate list, map fills and evidence card (Task 24), and the steps list, usage line, error notices, access key and trace link (Task 25). Task 26 added the end-to-end tests, CORS and the Railway image, and the site is live at https://solar-site-scout-production.up.railway.app. Left in Task 26: the Mapbox token's URL restriction, in the owner's Mapbox account.
 
 ## How work happens here
 

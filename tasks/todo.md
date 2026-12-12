@@ -652,7 +652,7 @@ Each task must also meet the standing bar: `make test` passes, no new lint error
 
 **Verification:**
 - [x] Tests pass: `make test-e2e`
-- [ ] Manual check: flagship question on the deployed site
+- [x] Manual check: flagship question on the deployed site
 
 **Dependencies:** Tasks 21, 25
 
