@@ -1118,6 +1118,30 @@ All 10 match their values: flat cells are flat, lit cells hold towns, dense-vege
 
 All 5 are flat, open plains with no forest, and the ranking makes sense for a first-pass screen. **One weakness:** ranks 4 and 5 have winter imagery, in which their irrigated pivots read as almost no dense vegetation; in summer those pivots are green. The "low vegetation" rank weight therefore favours cells whose only image is from winter. The answer flags snow risk, but the score doesn't account for it (Limitations, one image per cell). A possible fix, not in V1: don't credit low vegetation to a cell with `snow_risk`.
 
+**Manual check 3 (Task 27, 2026-12-11).** Claude's first pass, for the owner to confirm. `api/scripts/similarity_check.py` renders each reference site's fragment, with the plant's center marked, beside the best fragment of the 5 most similar cells across Colorado, leaving out the reference's own cell. The ranking is `similarity.top_k_cells` over the store's embeddings, the one `find_similar` uses. It writes `data/work/similarity_check.png` and `.md`, which are git-ignored. The imagery is Core-S2L2A true color at SigLIP's ×2.5 brightness, from each fragment's own date.
+
+**First half: every reference fragment shows its plant.** All 4 show it under the mark: Comanche Solar and San Isabel Solar as dark panel blocks, Titan Solar as rows around the mark, and Cogentrix of Alamosa as a light gridded array beside its pivots. This repeats Task 12's visual check (`VISUAL_CHECK`) on the store's copy.
+
+**Second half: do the top 5 look like the reference?**
+
+| Reference (imagery) | What the reference shows | Top 5 (cosine) | Verdict |
+|---|---|---|---|
+| Titan Solar, Arapahoe (2022-01-23 winter) | Dryland fields on a section grid, cut by drainages | Elbert 440U_894L (0.970), Elbert 440U_896L (0.967), Pueblo 425U_915L (0.964), Bent 422U_904L (0.964), Morgan 449U_882L (0.963) | **5 of 5.** All eastern-plains fields and rangeland. The Pueblo cell is small-lot rural parcels by a river, and the Morgan cell has pivots |
+| Cogentrix of Alamosa, Alamosa (2022-05-26 spring) | San Luis Valley center pivots, green and fallow | Saguache 421U_934L (0.982), Lincoln 432U_903L (0.972), Weld 448U_889L (0.972), Saguache 420U_933L (0.971), Costilla 415U_935L (0.969) | **5 of 5.** Three are San Luis Valley pivots. The Lincoln and Weld cells are plains rangeland and fields, the same family without the pivots |
+| San Isabel Solar, Las Animas (2021-01-03 winter) | Brown rangeland with a creek and section roads | Washington 446U_882L (0.971), Morgan 446U_883L (0.970), Crowley 428U_903L (0.968), Las Animas 416U_926L (0.964), Eagle 440U_917L (0.955) | **3 of 5.** Crowley, Las Animas and Morgan are plains rangeland and fields. The #1 Washington cell is a snow-covered winter image, and the Eagle cell is mountain forest |
+| Comanche Solar, Pueblo (2020-09-25 autumn) | Plains grassland, a river, and the power station and reservoir at the top edge | Mesa 434U_940L (0.954), El Paso 432U_910L (0.951), Mesa 435U_939L (0.949), El Paso 431U_911L (0.940), Delta 431U_940L (0.937) | **Weak.** The three Mesa and Delta cells are arid Western Slope badlands: bare ground, but not plains grassland. The two El Paso cells are Colorado Springs urban and industrial land, probably matching the station and the dark panel block |
+
+**What it shows:**
+- Similarity follows the landscape around a reference, as the Limitations say. It works best when farmland or rangeland fills the window (Titan, Cogentrix) and worst when the window mixes in industry (Comanche).
+- Its scores also bunch tightly: the 5th match is within 0.02 of the 1st for every reference.
+- **Two risks for the agent:**
+  - A statewide search can return a snow-covered image or a forest cell (San Isabel's #1 and #5).
+  - Comanche Solar finds cities and badlands.
+- **Mitigations:**
+  - The agent's searches run inside an area it resolved first, which keeps out the far Western Slope and the mountains for a plains question.
+  - Every evidence card shows the fragment's date and season, so snow is visible.
+- **No code change in V1.** Skipping `snow_risk` fragments in `find_similar` is listed under Out of Scope for the owner to decide.
+
 ## Boundaries
 
 - **Always:**
@@ -1198,6 +1222,7 @@ These go in the README and, in short form, in the UI caveat.
 - **Imperial units toggle.**
 - **An LLM judge for reasoning quality** in the evals.
 - **Live evals in CI:** run the suite in GitHub Actions behind a protected environment (the owner approves each run) with a dedicated, spend-capped provider key, once the store has a source the job may read. V1 gates committed results instead (Evals, CI).
+- **Skip snow-covered fragments in similarity:** leave fragments of cells with `snow_risk` out of `find_similar`'s results, or out of its references, since snow matched a winter plains reference in Manual check 3. This changes a tool, so the owner decides.
 - **No low-vegetation credit for winter imagery:** in ranking, don't credit low dense vegetation to a cell with `snow_risk`, whose irrigated fields can read as bare (Manual check 2).
 - **Comparing other providers' models:** a Gemini Flash and an OpenAI mini model through the same `make evals MODEL=<id>`. Deferred by the owner (2026-12-11) to avoid funding those platforms for a personal project.
 - **One consistent nighttime-light year:** EOG's annual VNL 2024 for every cell, instead of Major TOM's per-cell years. Deferred because it adds a dataset and a registration step (Checkpoint 1).
