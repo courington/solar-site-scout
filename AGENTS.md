@@ -26,7 +26,7 @@ These come from the spec's [Boundaries](SPEC.md#boundaries). Breaking one is a b
 - Call Hugging Face or download dataset files at request time. Only `api/extract/` touches the datasets.
 - Describe a cell as buildable, permitted, connectable, engineering-grade, or "suitable" without "candidate". Present nighttime light as grid capacity or load.
 - Expose a provider key, the Supabase secret key or raw access keys to the browser or to logs.
-- Commit or publish anything derived from the datasets (`data/`, recorded fixtures, per-cell values in eval results) until spec Open Question 3 (share-alike licensing) is settled. CI uses a synthetic fixture store for this reason.
+- Commit or publish anything derived from the datasets (`data/`, recorded fixtures, per-cell values in eval results) until spec Open Question 3 (share-alike licensing) is settled. CI uses a synthetic fixture store for this reason. The only exception is the demo video (`docs/demo.*`), which the owner approved on 2026-12-11.
 
 **Always:**
 - Run `make test` before committing.
@@ -116,6 +116,7 @@ make extract                              # build data/ (one-time, needs the ext
 make evals MODEL=<model id>               # live evals: spends money, ask first
 make gate                                 # offline: is the committed results file fresh and good enough?
 make deploy                               # Modal: ask first
+make demo                                 # record docs/demo.* on the live site: spends ~$0.003, ask first (record-demo skill)
 ```
 
 Offline tests use Pydantic AI's `TestModel` and `FunctionModel` and need no provider key. Tests that read real recorded patches skip when the fixtures are missing.

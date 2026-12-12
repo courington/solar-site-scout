@@ -12,6 +12,7 @@
     "typecheck": "vue-tsc --build",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "demo": "node demo/record.ts",
     "lint": "eslint ."
   },
   "dependencies": {

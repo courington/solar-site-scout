@@ -1,6 +1,6 @@
 # sitescout: commands from SPEC.md. Targets for later tasks are added by those tasks.
 .DEFAULT_GOAL := help
-.PHONY: help install test test-backend test-unit test-e2e lint format probe extract evals gate dev dev-api dev-web examples upload-data modal-secret deploy
+.PHONY: help install test test-backend test-unit test-e2e demo lint format probe extract evals gate dev dev-api dev-web examples upload-data modal-secret deploy
 
 UV := cd api && uv
 
@@ -23,6 +23,9 @@ test-unit: ## Frontend unit tests (Vitest)
 
 test-e2e: ## End-to-end tests (Playwright) on the production build, backend mocked. First run: cd web && npx playwright install --only-shell chromium
 	$(WEB) run test:e2e
+
+demo: ## Record the README demo on the deployed site: docs/demo.mp4, .gif, .vtt and transcript (one live question, ~$0.003: ask first; needs ffmpeg)
+	$(WEB) run demo
 
 lint: ## Lint and check formatting (ruff), then lint and type-check the frontend (eslint, vue-tsc)
 	$(UV) run ruff check . ../evals
